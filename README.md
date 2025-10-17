@@ -134,3 +134,6 @@ Players must balance their **torch placement**, **energy consumption**, and **gr
 **Getting down to `Marching Cube Algorithm` implementation in Unity**: Implementation for a destructive terrain in Unity, for destructive terrain is a essential part ok game design.
 ### 2025-10-15
 **Finished Terrain Generation & Rendering System**: Being able to generate terrain automatically and render it with a material in Unity.
+### 2025-10-17
+**Started to implement the `Destroy` system**: Implementation for a destroy system in Unity, for pickaxe is a essential part ok game design, And realized the build test today.
+![first destruction test](images/image.png)

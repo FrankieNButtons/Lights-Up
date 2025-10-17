@@ -46,9 +46,9 @@ public class MarchingCubes : MonoBehaviour
     [SerializeField] private bool autoRebuildEverySecond = false;
 
     // Working buffers
-    private readonly List<Vector3> _verts = new List<Vector3>(200000);
-    private readonly List<int> _tris = new List<int>(300000);
-    private readonly List<Vector2> _uvs = new List<Vector2>(200000);
+    private readonly List<Vector3> _verts = new();
+    private readonly List<int> _tris = new();
+    private readonly List<Vector2> _uvs = new();
     private float[,,] _field;
 
     private MeshFilter _mf;
@@ -81,7 +81,6 @@ public class MarchingCubes : MonoBehaviour
         if (height < 1) height = 1;
         if (resolution <= 0f) resolution = 0.001f;
 
-        // In Edit Mode, update when values change
         if (!Application.isPlaying && isActiveAndEnabled)
             RebuildAll();
     }
@@ -123,7 +122,6 @@ public class MarchingCubes : MonoBehaviour
             }
             else
             {
-                // 2D fBM height -> signed distance -> narrow band 0..1
                 float nx = (x / (float)width) * terrainNoiseScale + noiseOffset.x;
                 float nz = (z / (float)width) * terrainNoiseScale + noiseOffset.y;
                 float h  = FBM2D(nx, nz, octaves, lacunarity, gain) - 0.5f;
@@ -145,14 +143,12 @@ public class MarchingCubes : MonoBehaviour
         for (int y = 0; y < height; y++)
         for (int z = 0; z < width; z++)
         {
-            // Gather 8 corners of this voxel
             float[] cube = new float[8];
             for (int i = 0; i < 8; i++)
             {
                 Vector3Int c = new Vector3Int(x, y, z) + MarchingTable.Corners[i];
                 cube[i] = _field[c.x, c.y, c.z];
             }
-
             MarchCube(new Vector3(x, y, z) * resolution, cube);
         }
     }
@@ -176,11 +172,8 @@ public class MarchingCubes : MonoBehaviour
             Vector3 vC = Interp(cellOrigin, eC, cube);
 
             int baseIdx = _verts.Count;
-            _verts.Add(vA);
-            _verts.Add(vB);
-            _verts.Add(vC);
+            _verts.Add(vA); _verts.Add(vB); _verts.Add(vC);
 
-            // Simple XZ projection for UVs (good for ground)
             _uvs.Add(new Vector2(vA.x, vA.z) * uvScale);
             _uvs.Add(new Vector2(vB.x, vB.z) * uvScale);
             _uvs.Add(new Vector2(vC.x, vC.z) * uvScale);
@@ -219,7 +212,6 @@ public class MarchingCubes : MonoBehaviour
         }
         else
         {
-            // Flat shading: duplicate vertices per face
             var flatVerts   = new List<Vector3>(_tris.Count);
             var flatNormals = new List<Vector3>(_tris.Count);
             var flatUVs     = new List<Vector2>(_tris.Count);
@@ -256,7 +248,7 @@ public class MarchingCubes : MonoBehaviour
         _mc.sharedMesh = null;        // force refresh
         _mc.sharedMesh = mesh;
         _mc.inflateMesh = false;
-        _mc.convex = false;           // large terrain → non-convex
+        _mc.convex = false;
         _mc.cookingOptions =
             MeshColliderCookingOptions.CookForFasterSimulation |
             MeshColliderCookingOptions.EnableMeshCleaning |
@@ -274,12 +266,60 @@ public class MarchingCubes : MonoBehaviour
             return;
         }
 
-        // Fallback: create a basic lit material so you always see the mesh
         if (_mr.sharedMaterial == null)
         {
             Shader lit = Shader.Find("Universal Render Pipeline/Lit");
-            if (lit == null) lit = Shader.Find("Standard");  // Built-in fallback
+            if (lit == null) lit = Shader.Find("Standard");
             _mr.sharedMaterial = new Material(lit) { color = Color.white };
+        }
+    }
+
+    // ---------- Public editing API (carve/fill spheres) ----------
+    /// Remove material (lower field toward 0) inside a sphere.
+    public void CarveSphere(Vector3 worldPos, float radius, float intensity = 1f)
+    {
+        if (_field == null) return;
+        EditSphere(worldPos, radius, -Mathf.Abs(intensity));
+        MarchAllCubes();
+        BuildMesh();
+    }
+
+    /// Add material (raise field toward 1) inside a sphere.
+    public void FillSphere(Vector3 worldPos, float radius, float intensity = 1f)
+    {
+        if (_field == null) return;
+        EditSphere(worldPos, radius, Mathf.Abs(intensity));
+        MarchAllCubes();
+        BuildMesh();
+    }
+
+    private void EditSphere(Vector3 worldPos, float radius, float deltaSign)
+    {
+        Vector3 local = transform.InverseTransformPoint(worldPos);
+        float invRes = 1f / Mathf.Max(0.0001f, resolution);
+        Vector3 centerVox = local * invRes;
+        float rVox = radius * invRes;
+        float rVox2 = rVox * rVox;
+
+        int minX = Mathf.Max(0, Mathf.FloorToInt(centerVox.x - rVox));
+        int maxX = Mathf.Min(width,  Mathf.CeilToInt (centerVox.x + rVox));
+        int minY = Mathf.Max(0, Mathf.FloorToInt(centerVox.y - rVox));
+        int maxY = Mathf.Min(height, Mathf.CeilToInt (centerVox.y + rVox));
+        int minZ = Mathf.Max(0, Mathf.FloorToInt(centerVox.z - rVox));
+        int maxZ = Mathf.Min(width,  Mathf.CeilToInt (centerVox.z + rVox));
+
+        for (int x = minX; x <= maxX; x++)
+        for (int y = minY; y <= maxY; y++)
+        for (int z = minZ; z <= maxZ; z++)
+        {
+            float dx = x - centerVox.x;
+            float dy = y - centerVox.y;
+            float dz = z - centerVox.z;
+            float d2 = dx*dx + dy*dy + dz*dz;
+            if (d2 > rVox2) continue;
+
+            float t = 1f - Mathf.Sqrt(d2) / Mathf.Max(0.0001f, rVox); // 1 at center → 0 at edge
+            _field[x, y, z] = Mathf.Clamp01(_field[x, y, z] + deltaSign * t);
         }
     }
 
@@ -300,13 +340,13 @@ public class MarchingCubes : MonoBehaviour
         float amp = 0.5f, freq = 1f, sum = 0f, norm = 0f;
         for (int i = 0; i < octs; i++)
         {
-            float p = Mathf.PerlinNoise(x * freq, y * freq) * 2f - 1f; // [-1..1]
+            float p = Mathf.PerlinNoise(x * freq, y * freq) * 2f - 1f;
             sum  += p * amp;
             norm += amp;
             amp  *= g;
             freq *= lac;
         }
-        return sum / (norm + 1e-6f) * 0.5f + 0.5f; // -> ~[0..1]
+        return sum / (norm + 1e-6f) * 0.5f + 0.5f;
     }
 
     // ---------- Wireframe ----------
@@ -358,10 +398,7 @@ public class MarchingCubes : MonoBehaviour
         {
             float v = _field[x, y, z];
             Gizmos.color = new Color(v, v, v, 1f);
-            Gizmos.DrawSphere(
-                new Vector3(x * resolution, y * resolution, z * resolution),
-                0.2f * resolution
-            );
+            Gizmos.DrawSphere(new Vector3(x * resolution, y * resolution, z * resolution), 0.2f * resolution);
         }
     }
 }

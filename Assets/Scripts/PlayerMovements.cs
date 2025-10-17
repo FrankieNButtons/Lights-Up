@@ -2,60 +2,154 @@ using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
+[RequireComponent(typeof(CharacterController))]
 public class PlayerMovement : MonoBehaviour
 {
-    public CharacterController controller;
+    [Header("References")]
+    [Tooltip("Parent of Main Camera. Height is fixed here (eye height).")]
+    public Transform cameraPivot;
 
-    [Header("Movement")]
-    public float speed = 12f;
-    public float gravity = -9.81f * 2f;
+    [Header("Move")]
+    public float moveSpeed = 15f;
+    public float acceleration = 50f;
+    [Tooltip("How much of ground acceleration you keep while in air.")]
+    [Range(0f, 1f)] public float airControl = 0.5f;
+
+    [Header("Jump & Gravity")]
+    public float gravity = -20f;
     public float jumpHeight = 3f;
+    [Tooltip("Extra downward pull to keep you glued to uneven ground.")]
+    public float stickToGroundForce = 5f;
 
     [Header("Grounding")]
-    public Transform groundCheck;        // optional; if null we'll use controller center
-    public float groundDistance = 0.35f; // how far below feet we snap-check
+    [Tooltip("Must include your 'Ground' layer (the MarchingCubes object).")]
     public LayerMask groundMask;
+    [Tooltip("Sphere radius used to test ground under the controller.")]
+    public float groundProbeRadius = 0.45f;
+    [Tooltip("Extra probe distance below feet.")]
+    public float groundProbeExtra = 0.3f;
+    [Range(0f, 89f)] public float maxGroundAngle = 60f;
 
-    Vector3 velocity;
-    bool isGrounded;
+    [Header("Jump Quality")]
+    [Tooltip("Time after walking off an edge where a jump still works.")]
+    public float coyoteTime = 0.12f;
+    [Tooltip("Tap jump slightly before landing and still jump.")]
+    public float jumpBufferTime = 0.12f;
+
+    [Header("Camera")]
+    [Tooltip("Camera eye height relative to the player root.")]
+    public float eyeHeight = 1.6f;
+
+    private CharacterController cc;
+    private Vector3 velocity;        // vertical component
+    private Vector3 currentMove;     // smoothed horizontal velocity
+    private float coyoteTimer;
+    private float jumpBufferTimer;
+    private bool grounded;
+    private Vector3 groundNormal = Vector3.up;
+
+    void Awake()
+    {
+        cc = GetComponent<CharacterController>();
+        // Good defaults for uneven triangle meshes
+        cc.slopeLimit = Mathf.Clamp(maxGroundAngle, 30f, 80f);
+        cc.stepOffset = 0.35f;
+        cc.skinWidth  = 0.06f;
+        cc.minMoveDistance = 0f;
+    }
 
     void Update()
     {
-        // 1) Horizontal input
-        float x = Input.GetAxis("Horizontal");
-        float z = Input.GetAxis("Vertical");
-        Vector3 move = transform.right * x + transform.forward * z;
-        controller.Move(move * speed * Time.deltaTime);
+        // Keep the camera pivot at a fixed eye height (no head dipping when pitching)
+        if (cameraPivot != null)
+            cameraPivot.localPosition = new Vector3(0f, eyeHeight, 0f);
 
-        // 2) Robust ground test (controller.isGrounded OR spherecast)
-        isGrounded = controller.isGrounded || GroundedSphereCast();
+        // --- Input (WASD) ---
+        float ix = Input.GetAxisRaw("Horizontal");
+        float iz = Input.GetAxisRaw("Vertical");
+        Vector3 inputDir = (transform.right * ix + transform.forward * iz).normalized;
 
-        // 3) Snap down when grounded (keeps us stuck to uneven triangles)
-        if (isGrounded && velocity.y < 0f)
-            velocity.y = -2f;
+        // --- Jump buffer ---
+        if (Input.GetButtonDown("Jump")) jumpBufferTimer = jumpBufferTime;
+        else                              jumpBufferTimer -= Time.deltaTime;
 
-        // 4) Jump
-        if (Input.GetButtonDown("Jump") && isGrounded)
-            velocity.y = Mathf.Sqrt(jumpHeight * -2f * gravity);
+        // --- Ground check (spherecast + raycast fallback) ---
+        GroundCheck();
 
-        // 5) Gravity + vertical move
-        velocity.y += gravity * Time.deltaTime;
-        controller.Move(velocity * Time.deltaTime);
+        // --- Horizontal target velocity ---
+        Vector3 wishVel = inputDir * moveSpeed;
+        if (grounded) wishVel = Vector3.ProjectOnPlane(wishVel, groundNormal); // stick to slopes
+
+        float accel = grounded ? acceleration : acceleration * airControl;
+        currentMove = Vector3.MoveTowards(currentMove, wishVel, accel * Time.deltaTime);
+
+        // --- Vertical: gravity + coyote + jump buffer ---
+        if (grounded)
+        {
+            coyoteTimer = coyoteTime;
+
+            if (velocity.y < 0f) velocity.y = -stickToGroundForce;
+
+            if (jumpBufferTimer > 0f)
+            {
+                velocity.y = Mathf.Sqrt(jumpHeight * -2f * gravity);
+                grounded = false;
+                jumpBufferTimer = 0f;
+            }
+        }
+        else
+        {
+            coyoteTimer -= Time.deltaTime;
+            velocity.y += gravity * Time.deltaTime;
+
+            if (jumpBufferTimer > 0f && coyoteTimer > 0f)
+            {
+                velocity.y = Mathf.Sqrt(jumpHeight * -2f * gravity);
+                jumpBufferTimer = 0f;
+            }
+        }
+
+        // --- Move character (horizontal first, then vertical) ---
+        Vector3 motion = currentMove * Time.deltaTime;
+        motion.y = 0f;
+        cc.Move(motion);
+
+        cc.Move(new Vector3(0f, velocity.y, 0f) * Time.deltaTime);
     }
 
-    bool GroundedSphereCast()
+    void GroundCheck()
     {
-        // pick an origin near the controller center
-        Vector3 origin;
-        if (groundCheck != null)
-            origin = groundCheck.position + Vector3.up * 0.05f; // small lift to avoid stuck-in-ground
+        Bounds b = cc.bounds;
+        Vector3 origin = b.center;
+        float probeDist = (b.extents.y - groundProbeRadius) + groundProbeExtra;
+
+        bool hitSomething = Physics.SphereCast(
+            origin, groundProbeRadius, Vector3.down,
+            out RaycastHit hit, probeDist, groundMask,
+            QueryTriggerInteraction.Ignore
+        );
+
+        if (!hitSomething)
+        {
+            // Helps on very sharp edges
+            hitSomething = Physics.Raycast(
+                origin, Vector3.down, out hit, probeDist + groundProbeRadius,
+                groundMask, QueryTriggerInteraction.Ignore
+            );
+        }
+
+        if (hitSomething)
+        {
+            groundNormal = hit.normal;
+            float groundAngle = Vector3.Angle(hit.normal, Vector3.up);
+            bool validGround = groundAngle <= maxGroundAngle;
+
+            grounded = validGround && velocity.y <= 0.5f;
+        }
         else
-            origin = controller.bounds.center;
-
-        float radius = Mathf.Max(0.05f, controller.radius * 0.95f);
-        float distance = groundDistance + 0.05f;
-
-        // ignore triggers
-        return Physics.SphereCast(origin, radius, Vector3.down, out _, distance, groundMask, QueryTriggerInteraction.Ignore);
+        {
+            groundNormal = Vector3.up;
+            grounded = false;
+        }
     }
 }
