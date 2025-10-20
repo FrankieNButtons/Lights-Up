@@ -1,55 +1,84 @@
-using System.Collections;
-using System.Collections.Generic;
 using UnityEngine;
 
-/// Attach to the Player. Left-click to carve (destroy), right-click to fill.
-/// It raycasts from the camera to the MarchingCubes mesh and edits the scalar field.
+/// Attach to the Player (or Main Camera).
+/// Left click = destroy, Right click = build.
+/// Also previews the exact surface area that will be affected by the next edit.
+[DisallowMultipleComponent]
 public class DestroyCube : MonoBehaviour
 {
     [Header("Raycast")]
-    public Camera cam;                         // assign your Main Camera
-    public LayerMask terrainMask;              // include the Ground layer (your marching-cubes object)
+    public Camera cam;                    // assign Main Camera
+    public LayerMask terrainMask;         // include your MarchingCubes layer (e.g., Ground)
+    [Tooltip("Maximum distance for the raycast (how far player can edit).")]
+    public float maxDistance = 15f;        // 👈 new param
 
-    [Header("Edit Brush")]
-    public float radius = 2.5f;                // world units
-    [Tooltip("How strongly each click changes the field. 1 = strong, 0.2 = gentle")]
-    public float intensity = 0.6f;             // [0..1], larger removes/adds faster
-    [Tooltip("Hold to continuously edit each frame while the button is held.")]
+    [Header("Brush")]
+    public float radius = 1.5f;           // world units
+    [Range(0f, 1f)] public float intensity = 0.6f; // strength per frame
+    [Range(0f, 1f)] public float falloff = 0.25f;  // visual softness only
     public bool continuous = true;
 
-    [Header("Input")]
-    public KeyCode carveKey = KeyCode.Mouse0;  // Left mouse = destroy
-    public KeyCode fillKey  = KeyCode.Mouse1;  // Right mouse = add back
+    [Header("Keys")]
+    public KeyCode carveKey = KeyCode.Mouse0;
+    public KeyCode fillKey  = KeyCode.Mouse1;
+
+    // Property IDs (match shader)
+    static readonly int PID_BrushPosRadius = Shader.PropertyToID("_BrushPosRadius");
+    static readonly int PID_BrushFalloff   = Shader.PropertyToID("_BrushFalloff");
+
+    MaterialPropertyBlock _mpb;
+    Renderer _lastRenderer;
 
     void Reset()
     {
-        if (cam == null && Camera.main != null) cam = Camera.main;
-        if (terrainMask == 0) terrainMask = ~0; // everything; set in Inspector ideally
+        if (!cam && Camera.main) cam = Camera.main;
+        if (terrainMask.value == 0) terrainMask = ~0;
     }
 
-    void Update()
+    void LateUpdate()
     {
-        if (cam == null) return;
+        if (!cam) return;
 
         bool doCarve = Input.GetKeyDown(carveKey) || (continuous && Input.GetKey(carveKey));
         bool doFill  = Input.GetKeyDown(fillKey)  || (continuous && Input.GetKey(fillKey));
 
-        if (!doCarve && !doFill) return;
-
-        if (Physics.Raycast(cam.transform.position, cam.transform.forward, out RaycastHit hit, 1000f, terrainMask, QueryTriggerInteraction.Ignore))
+        // 👇 use maxDistance instead of fixed 1000f
+        if (Physics.Raycast(cam.transform.position, cam.transform.forward,
+                            out RaycastHit hit, maxDistance, terrainMask, QueryTriggerInteraction.Ignore))
         {
-            // Find the MarchingCubes that owns this collider
-            var mc = hit.collider.GetComponentInParent<MarchingCubes>();
-            if (mc == null) return;
-
-            if (doCarve)
+            var rend = hit.collider.GetComponent<Renderer>();
+            if (rend)
             {
-                mc.CarveSphere(hit.point, radius, intensity);   // destroy/remove material
+                if (_mpb == null) _mpb = new MaterialPropertyBlock();
+                rend.GetPropertyBlock(_mpb);
+                _mpb.SetVector(PID_BrushPosRadius, new Vector4(hit.point.x, hit.point.y, hit.point.z, radius));
+                _mpb.SetFloat(PID_BrushFalloff, falloff);
+                rend.SetPropertyBlock(_mpb);
+                _lastRenderer = rend;
             }
-            else if (doFill)
+
+            if (doCarve || doFill)
             {
-                mc.FillSphere(hit.point, radius, intensity);     // add material back
+                var mc = hit.collider.GetComponentInParent<MarchingCubes>();
+                if (mc != null)
+                {
+                    if (doCarve) mc.CarveSphere(hit.point, radius, intensity);
+                    else         mc.FillSphere(hit.point, radius, intensity);
+                }
             }
         }
+        else
+        {
+            if (_lastRenderer) ClearPreview(_lastRenderer);
+            _lastRenderer = null;
+        }
+    }
+
+    void ClearPreview(Renderer rend)
+    {
+        if (_mpb == null) _mpb = new MaterialPropertyBlock();
+        _mpb.Clear();
+        _mpb.SetVector(PID_BrushPosRadius, new Vector4(0, 0, 0, -1));
+        rend.SetPropertyBlock(_mpb);
     }
 }

@@ -279,7 +279,7 @@ public class MarchingCubes : MonoBehaviour
     public void CarveSphere(Vector3 worldPos, float radius, float intensity = 1f)
     {
         if (_field == null) return;
-        EditSphere(worldPos, radius, -Mathf.Abs(intensity));
+        EditSphere(worldPos, radius, Mathf.Abs(intensity));
         MarchAllCubes();
         BuildMesh();
     }
@@ -288,7 +288,7 @@ public class MarchingCubes : MonoBehaviour
     public void FillSphere(Vector3 worldPos, float radius, float intensity = 1f)
     {
         if (_field == null) return;
-        EditSphere(worldPos, radius, Mathf.Abs(intensity));
+        EditSphere(worldPos, radius, -Mathf.Abs(intensity));
         MarchAllCubes();
         BuildMesh();
     }
