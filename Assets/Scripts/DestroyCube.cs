@@ -1,84 +1,170 @@
 using UnityEngine;
 
-/// Attach to the Player (or Main Camera).
-/// Left click = destroy, Right click = build.
-/// Also previews the exact surface area that will be affected by the next edit.
 [DisallowMultipleComponent]
 public class DestroyCube : MonoBehaviour
 {
     [Header("Raycast")]
-    public Camera cam;                    // assign Main Camera
-    public LayerMask terrainMask;         // include your MarchingCubes layer (e.g., Ground)
-    [Tooltip("Maximum distance for the raycast (how far player can edit).")]
-    public float maxDistance = 15f;        // 👈 new param
+    public Camera cam;
+    public LayerMask terrainMask;
+    public float maxDistance = 20f;
+    public float rayStartOffset = 0.2f;
 
     [Header("Brush")]
-    public float radius = 1.5f;           // world units
-    [Range(0f, 1f)] public float intensity = 0.6f; // strength per frame
-    [Range(0f, 1f)] public float falloff = 0.25f;  // visual softness only
-    public bool continuous = true;
+    public float radius = 1.5f;
+    [Range(0f, 1f)] public float intensity = 0.6f;
+    [Range(0f, 1f)] public float falloff = 0.25f;
 
-    [Header("Keys")]
+    [Header("Keys & Timing")]
     public KeyCode carveKey = KeyCode.Mouse0;
     public KeyCode fillKey  = KeyCode.Mouse1;
+    [Tooltip("Time (seconds) between discrete edits when key is held down.")]
+    public float editInterval = 0.3f;
 
-    // Property IDs (match shader)
+    [Header("Debug")]
+    public bool drawDebugRay = false;
+
     static readonly int PID_BrushPosRadius = Shader.PropertyToID("_BrushPosRadius");
     static readonly int PID_BrushFalloff   = Shader.PropertyToID("_BrushFalloff");
 
     MaterialPropertyBlock _mpb;
     Renderer _lastRenderer;
 
+    float _timer = 0f;
+    bool _holdingCarve = false;
+    bool _holdingFill = false;
+
     void Reset()
     {
         if (!cam && Camera.main) cam = Camera.main;
-        if (terrainMask.value == 0) terrainMask = ~0;
+        if (terrainMask.value == 0)
+        {
+            int groundLayer = LayerMask.NameToLayer("Ground");
+            terrainMask = groundLayer >= 0 ? 1 << groundLayer : ~0;
+        }
     }
 
     void LateUpdate()
     {
         if (!cam) return;
 
-        bool doCarve = Input.GetKeyDown(carveKey) || (continuous && Input.GetKey(carveKey));
-        bool doFill  = Input.GetKeyDown(fillKey)  || (continuous && Input.GetKey(fillKey));
+        bool carvePressed = Input.GetKey(carveKey);
+        bool fillPressed  = Input.GetKey(fillKey);
+        bool carveDown = Input.GetKeyDown(carveKey);
+        bool fillDown  = Input.GetKeyDown(fillKey);
+        bool carveUp   = Input.GetKeyUp(carveKey);
+        bool fillUp    = Input.GetKeyUp(fillKey);
 
-        // 👇 use maxDistance instead of fixed 1000f
-        if (Physics.Raycast(cam.transform.position, cam.transform.forward,
-                            out RaycastHit hit, maxDistance, terrainMask, QueryTriggerInteraction.Ignore))
+        // Reset timer when keys released
+        if (carveUp || fillUp) _timer = 0f;
+
+        // Ray setup
+        Vector3 origin = cam.transform.position + cam.transform.forward * rayStartOffset;
+        Vector3 dir = cam.transform.forward;
+        if (drawDebugRay)
+            Debug.DrawRay(origin, dir * maxDistance, Color.cyan);
+
+        if (!Physics.Raycast(origin, dir, out RaycastHit hit, maxDistance, terrainMask, QueryTriggerInteraction.Ignore))
         {
-            var rend = hit.collider.GetComponent<Renderer>();
-            if (rend)
-            {
-                if (_mpb == null) _mpb = new MaterialPropertyBlock();
-                rend.GetPropertyBlock(_mpb);
-                _mpb.SetVector(PID_BrushPosRadius, new Vector4(hit.point.x, hit.point.y, hit.point.z, radius));
-                _mpb.SetFloat(PID_BrushFalloff, falloff);
-                rend.SetPropertyBlock(_mpb);
-                _lastRenderer = rend;
-            }
+            ClearLastPreviewIfAny();
+            return;
+        }
 
-            if (doCarve || doFill)
+        // Skip hitting self
+        if (cam && hit.collider.transform.IsChildOf(cam.transform.root))
+        {
+            Vector3 secondOrigin = hit.point + dir * 0.05f;
+            if (!Physics.Raycast(secondOrigin, dir, out hit, maxDistance, terrainMask, QueryTriggerInteraction.Ignore))
             {
-                var mc = hit.collider.GetComponentInParent<MarchingCubes>();
-                if (mc != null)
+                ClearLastPreviewIfAny();
+                return;
+            }
+        }
+
+        // --- Brush preview ---
+        var rend = hit.collider.GetComponent<Renderer>();
+        if (rend)
+        {
+            if (_mpb == null) _mpb = new MaterialPropertyBlock();
+            rend.GetPropertyBlock(_mpb);
+            _mpb.SetVector(PID_BrushPosRadius, new Vector4(hit.point.x, hit.point.y, hit.point.z, radius));
+            _mpb.SetFloat(PID_BrushFalloff, falloff);
+            rend.SetPropertyBlock(_mpb);
+            _lastRenderer = rend;
+        }
+
+        var mc = hit.collider.GetComponentInParent<MarchingCubes>();
+        if (!mc) return;
+
+        // ---- Timing logic ----
+        _timer += Time.deltaTime;
+
+        // 🧱 Carve logic
+        if (carveDown) // click starts timer immediately
+        {
+            _holdingCarve = true;
+            _timer = 0f;
+        }
+        if (_holdingCarve && carvePressed)
+        {
+            if (_timer >= editInterval)
+            {
+                _timer = 0f;
+                mc.CarveSphere(hit.point, radius, intensity);
+            }
+        }
+        if (carveUp)
+        {
+            _holdingCarve = false;
+            _timer = 0f;
+        }
+
+        // 🧩 Fill logic
+        if (fillDown)
+        {
+            _holdingFill = true;
+            _timer = 0f;
+            if (!IsPlayerInsideFillSphere(hit.point, radius))
+            {
+                mc.FillSphere(hit.point, radius, intensity);
+            }
+        }
+        else if (_holdingFill && fillPressed)
+        {
+            if (_timer >= editInterval)
+            {
+                _timer = 0f;
+                if (!IsPlayerInsideFillSphere(hit.point, radius))
                 {
-                    if (doCarve) mc.CarveSphere(hit.point, radius, intensity);
-                    else         mc.FillSphere(hit.point, radius, intensity);
+                    mc.FillSphere(hit.point, radius, intensity);
                 }
             }
         }
-        else
+        if (fillUp)
         {
-            if (_lastRenderer) ClearPreview(_lastRenderer);
-            _lastRenderer = null;
+            _holdingFill = false;
+            _timer = 0f;
         }
     }
 
-    void ClearPreview(Renderer rend)
+    bool IsPlayerInsideFillSphere(Vector3 center, float radius)
     {
-        if (_mpb == null) _mpb = new MaterialPropertyBlock();
-        _mpb.Clear();
-        _mpb.SetVector(PID_BrushPosRadius, new Vector4(0, 0, 0, -1));
-        rend.SetPropertyBlock(_mpb);
+        var playerRoot = transform.root;
+        var cc = playerRoot.GetComponent<CharacterController>();
+        if (!cc) return false;
+        Vector3 c = cc.bounds.center;
+        float dist = Vector3.Distance(center, c);
+        return dist < (radius + cc.radius * 0.8f);
+    }
+
+    void ClearLastPreviewIfAny()
+    {
+        if (_lastRenderer)
+        {
+            if (_mpb == null) _mpb = new MaterialPropertyBlock();
+            _mpb.Clear();
+            _mpb.SetVector(PID_BrushPosRadius, new Vector4(0, 0, 0, -1));
+            _lastRenderer.SetPropertyBlock(_mpb);
+            _lastRenderer = null;
+        }
     }
 }

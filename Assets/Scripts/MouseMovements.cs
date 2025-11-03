@@ -1,37 +1,41 @@
-using System.Collections;
-using System.Collections.Generic;
 using UnityEngine;
 
 public class MouseMovement : MonoBehaviour
 {
- 
+    [Header("References")]
+    [Tooltip("The player root object that should rotate horizontally.")]
+    public Transform playerBody;
+
+    [Header("Settings")]
+    [Tooltip("Mouse sensitivity multiplier.")]
     public float mouseSensitivity = 1500f;
- 
-    float xRotation = 0f;
-    float YRotation = 0f;
- 
+
+    private float xRotation = 0f;
+
     void Start()
     {
-      //Locking the cursor to the middle of the screen and making it invisible
-      Cursor.lockState = CursorLockMode.Locked;
+        // Lock and hide cursor
+        Cursor.lockState = CursorLockMode.Locked;
+        Cursor.visible = false;
     }
- 
+
     void Update()
     {
-       float mouseX = Input.GetAxis("Mouse X") * mouseSensitivity * Time.deltaTime;
-       float mouseY = Input.GetAxis("Mouse Y") * mouseSensitivity * Time.deltaTime;
- 
-       //control rotation around x axis (Look up and down)
-       xRotation -= mouseY;
- 
-       //we clamp the rotation so we cant Over-rotate (like in real life)
-       xRotation = Mathf.Clamp(xRotation, -90f, 90f);
- 
-       //control rotation around y axis (Look up and down)
-       YRotation += mouseX;
- 
-       //applying both rotations
-       transform.localRotation = Quaternion.Euler(xRotation, YRotation, 0f);
- 
+        // --- Read mouse input ---
+        float mouseX = Input.GetAxis("Mouse X") * mouseSensitivity * Time.deltaTime;
+        float mouseY = Input.GetAxis("Mouse Y") * mouseSensitivity * Time.deltaTime;
+
+        // --- Vertical rotation (pitch) ---
+        xRotation -= mouseY;
+        xRotation = Mathf.Clamp(xRotation, -90f, 90f); // limit look up/down
+
+        // apply to camera pivot (this GameObject)
+        transform.localRotation = Quaternion.Euler(xRotation, 0f, 0f);
+
+        // --- Horizontal rotation (yaw) ---
+        if (playerBody != null)
+        {
+            playerBody.Rotate(Vector3.up * mouseX);
+        }
     }
 }

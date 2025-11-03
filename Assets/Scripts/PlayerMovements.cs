@@ -6,7 +6,7 @@ using UnityEngine;
 public class PlayerMovement : MonoBehaviour
 {
     [Header("References")]
-    [Tooltip("Parent of Main Camera. Height is fixed here (eye height).")]
+    [Tooltip("Parent of Main Camera. Camera height auto-adjusts to controller.")]
     public Transform cameraPivot;
 
     [Header("Move")]
@@ -28,17 +28,13 @@ public class PlayerMovement : MonoBehaviour
     public float groundProbeRadius = 0.45f;
     [Tooltip("Extra probe distance below feet.")]
     public float groundProbeExtra = 0.3f;
-    [Range(0f, 89f)] public float maxGroundAngle = 60f;
+    [Range(0f, 89f)] public float maxGroundAngle = 80f;
 
     [Header("Jump Quality")]
     [Tooltip("Time after walking off an edge where a jump still works.")]
     public float coyoteTime = 0.12f;
     [Tooltip("Tap jump slightly before landing and still jump.")]
     public float jumpBufferTime = 0.12f;
-
-    [Header("Camera")]
-    [Tooltip("Camera eye height relative to the player root.")]
-    public float eyeHeight = 1.6f;
 
     private CharacterController cc;
     private Vector3 velocity;        // vertical component
@@ -54,15 +50,26 @@ public class PlayerMovement : MonoBehaviour
         // Good defaults for uneven triangle meshes
         cc.slopeLimit = Mathf.Clamp(maxGroundAngle, 30f, 80f);
         cc.stepOffset = 0.35f;
-        cc.skinWidth  = 0.06f;
+        cc.skinWidth = 0.06f;
         cc.minMoveDistance = 0f;
     }
 
     void Update()
     {
-        // Keep the camera pivot at a fixed eye height (no head dipping when pitching)
+        // --- Dynamic Camera Height ---
         if (cameraPivot != null)
-            cameraPivot.localPosition = new Vector3(0f, eyeHeight, 0f);
+        {
+            // Target camera height slightly below the top of controller
+            float targetHeight = cc.height * 0.9f;
+
+            // Smooth interpolation to prevent jittering
+            Vector3 targetLocalPos = new Vector3(0f, targetHeight, 0f);
+            cameraPivot.localPosition = Vector3.Lerp(
+                cameraPivot.localPosition,
+                targetLocalPos,
+                Time.deltaTime * 10f
+            );
+        }
 
         // --- Input (WASD) ---
         float ix = Input.GetAxisRaw("Horizontal");
@@ -71,19 +78,19 @@ public class PlayerMovement : MonoBehaviour
 
         // --- Jump buffer ---
         if (Input.GetButtonDown("Jump")) jumpBufferTimer = jumpBufferTime;
-        else                              jumpBufferTimer -= Time.deltaTime;
+        else jumpBufferTimer -= Time.deltaTime;
 
-        // --- Ground check (spherecast + raycast fallback) ---
+        // --- Ground check ---
         GroundCheck();
 
         // --- Horizontal target velocity ---
         Vector3 wishVel = inputDir * moveSpeed;
-        if (grounded) wishVel = Vector3.ProjectOnPlane(wishVel, groundNormal); // stick to slopes
+        if (grounded) wishVel = Vector3.ProjectOnPlane(wishVel, groundNormal);
 
         float accel = grounded ? acceleration : acceleration * airControl;
         currentMove = Vector3.MoveTowards(currentMove, wishVel, accel * Time.deltaTime);
 
-        // --- Vertical: gravity + coyote + jump buffer ---
+        // --- Vertical (gravity, coyote, jump buffer) ---
         if (grounded)
         {
             coyoteTimer = coyoteTime;
@@ -109,7 +116,7 @@ public class PlayerMovement : MonoBehaviour
             }
         }
 
-        // --- Move character (horizontal first, then vertical) ---
+        // --- Move Character ---
         Vector3 motion = currentMove * Time.deltaTime;
         motion.y = 0f;
         cc.Move(motion);
@@ -131,7 +138,6 @@ public class PlayerMovement : MonoBehaviour
 
         if (!hitSomething)
         {
-            // Helps on very sharp edges
             hitSomething = Physics.Raycast(
                 origin, Vector3.down, out hit, probeDist + groundProbeRadius,
                 groundMask, QueryTriggerInteraction.Ignore

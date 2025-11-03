@@ -137,3 +137,12 @@ Players must balance their **torch placement**, **energy consumption**, and **gr
 ### 2025-10-17
 **Started to implement the `Destroy` system**: Implementation for a destroy system in Unity, for pickaxe is a essential part ok game design, And realized the build test today.
 ![first destruction test](images/image.png)
+### 2025-10-20
+**Modifing the `Destroy` system to a Interval-timed One**:
+### 2025-10-25
+**Finish Rescaling the world and make Marching Cube Editing an partial update to fix the performance issue**
+### 2025-10-29
+**Setting Up light system and destroying particle system**:
+### 2025-10-30
+**Bad Trial on Cave System**:
+![alt text](images/badcave.png)
