@@ -17,6 +17,7 @@ public class MarchingCubes : MonoBehaviour
     [SerializeField] private int width = 150;
     [SerializeField] private int height = 150;
     [SerializeField] private float resolution = 1.5f;
+    public float Resolution => resolution;
 
     [Header("Surface Settings")]
     [SerializeField, Range(0f, 1f)] private float isoLevel = 0.5f;
@@ -34,7 +35,6 @@ public class MarchingCubes : MonoBehaviour
     [SerializeField] private Vector2 noiseOffset = Vector2.zero;
 
     [Header("Rendering")]
-    [SerializeField] private bool flatShading = false;
     [SerializeField] private bool showWireframe = false;
     [SerializeField] private Color wireColor = Color.cyan;
     [SerializeField] private float uvScale = 0.1f;
