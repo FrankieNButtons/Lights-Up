@@ -146,3 +146,8 @@ Players must balance their **torch placement**, **energy consumption**, and **gr
 ### 2025-10-30
 **Bad Trial on Cave System**:
 ![alt text](images/badcave.png)
+### 2025-11-01
+**Modeling for Miner Player and Pickaxes**: 
+### 2025-11-07
+**Finally Got the Pickaxe and Miner Player, rendered out from Blender**: The miner is modified from this [model](https://sketchfab.com/3d-models/miner-e7e6abeac3b0442b8e7851c542806175)
+### 
