@@ -18,9 +18,12 @@ public class MarchingCubes : MonoBehaviour
     [SerializeField] private int height = 150;
     [SerializeField] private float resolution = 1.5f;
     public float Resolution => resolution;
+    public int Width => width;
+    public int Height => height;
 
     [Header("Surface Settings")]
     [SerializeField, Range(0f, 1f)] private float isoLevel = 0.5f;
+    public float IsoLevel => isoLevel;
 
     [Header("Volumetric (3D Noise)")]
     [SerializeField] private float volNoiseScale = 0.15f;
@@ -43,8 +46,16 @@ public class MarchingCubes : MonoBehaviour
     [Header("Debug")]
     [SerializeField] private bool visualizeNoise = false;
 
+    [Header("Ore / Mining Integration")]
+    [SerializeField] private bool enableOreIntegration = true;
+
     // Field data
     private float[,,] _field;
+
+    /// <summary>
+    /// Optional read-only access for external systems (ores, etc.).
+    /// </summary>
+    public float GetFieldValue(int x, int y, int z) => _field[x, y, z];
 
     // Cached cell meshes
     private struct CellMesh
@@ -74,6 +85,17 @@ public class MarchingCubes : MonoBehaviour
     private MeshCollider _mc;
     private MeshRenderer _mr;
     private Material _wireMat;
+
+    // Wireframe override for ore highlighting
+    private bool _hasWireframeOverride = false;
+    private Color _wireframeOverrideColor;
+
+    /// <summary>
+    /// External systems (like GenerateOres) can subscribe to know
+    /// when a carve/fill sphere modified a region.
+    /// args: (worldPos, radius, minVoxel, maxVoxel, isCarve)
+    /// </summary>
+    public event System.Action<Vector3, float, Vector3Int, Vector3Int, bool> OnEditSphere;
 
     private static readonly int[,] EdgeToCorner = new int[12, 2] {
         {0,1},{1,2},{3,2},{0,3},
@@ -267,6 +289,12 @@ public class MarchingCubes : MonoBehaviour
     {
         if (_field == null) return;
         EditSphere(worldPos, radius, Mathf.Abs(intensity), out var min, out var max);
+
+        if (enableOreIntegration && OnEditSphere != null)
+        {
+            OnEditSphere(worldPos, radius, min, max, true);
+        }
+
         RemeshDirtyRegion(min, max);
     }
 
@@ -274,6 +302,12 @@ public class MarchingCubes : MonoBehaviour
     {
         if (_field == null) return;
         EditSphere(worldPos, radius, -Mathf.Abs(intensity), out var min, out var max);
+
+        if (enableOreIntegration && OnEditSphere != null)
+        {
+            OnEditSphere(worldPos, radius, min, max, false);
+        }
+
         RemeshDirtyRegion(min, max);
     }
 
@@ -367,6 +401,21 @@ public class MarchingCubes : MonoBehaviour
         _wireMat.SetInt("_ZWrite", 0);
     }
 
+    /// <summary>
+    /// Allow external systems (ore reveal etc.) to tint the wireframe.
+    /// Call ClearWireframeHighlight() to restore default color.
+    /// </summary>
+    public void SetWireframeHighlight(Color color)
+    {
+        _wireframeOverrideColor = color;
+        _hasWireframeOverride = true;
+    }
+
+    public void ClearWireframeHighlight()
+    {
+        _hasWireframeOverride = false;
+    }
+
     private void OnRenderObject()
     {
         if (!showWireframe || _wireMat == null || _verts.Count == 0) return;
@@ -374,7 +423,10 @@ public class MarchingCubes : MonoBehaviour
         GL.PushMatrix();
         GL.MultMatrix(transform.localToWorldMatrix);
         GL.Begin(GL.LINES);
-        GL.Color(wireColor);
+
+        Color finalColor = _hasWireframeOverride ? _wireframeOverrideColor : wireColor;
+        GL.Color(finalColor);
+
         for (int i = 0; i < _tris.Count; i += 3)
         {
             Vector3 a = _verts[_tris[i]];

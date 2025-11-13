@@ -8,6 +8,14 @@ public class PlayerMovement : MonoBehaviour
     [Header("References")]
     [Tooltip("Parent of Main Camera. Camera height auto-adjusts to controller.")]
     public Transform cameraPivot;
+    [Tooltip("Animator on the miner (usually on the same GameObject as this script).")]
+    public Animator animator;
+
+    [Header("Animator Parameters (exact names in Animator)")]
+    public string speedParam = "Speed";      // Float (0..1)
+    public string isGroundedParam = "IsGrounded"; // Bool (optional)
+    public string yVelParam = "YVel";        // Float (optional)
+    public string mineTrigger = "Mine";      // Trigger
 
     [Header("Move")]
     public float moveSpeed = 5f;
@@ -44,6 +52,9 @@ public class PlayerMovement : MonoBehaviour
         cc.stepOffset = 0.35f;
         cc.skinWidth = 0.06f;
         cc.minMoveDistance = 0f;
+
+        if (animator == null) animator = GetComponent<Animator>();
+        if (animator != null) animator.applyRootMotion = false; // we move with CharacterController
     }
 
     void Update()
@@ -68,9 +79,15 @@ public class PlayerMovement : MonoBehaviour
         if (Input.GetButtonDown("Jump"))
         {
             jumpBufferTimer = jumpBufferTime;
-            // Debug.Log("[Jump Input] Jump key pressed");
         }
         else jumpBufferTimer -= Time.deltaTime;
+
+        // trigger mining (left mouse) — optional
+        if (Input.GetMouseButtonDown(0) && animator != null && !string.IsNullOrEmpty(mineTrigger))
+        {
+            animator.ResetTrigger(mineTrigger);
+            animator.SetTrigger(mineTrigger);
+        }
 
         // --- Ground check ---
         GroundCheck();
@@ -95,7 +112,6 @@ public class PlayerMovement : MonoBehaviour
                 grounded = false;
                 coyoteTimer = 0f;
                 jumpBufferTimer = 0f;
-                // Debug.Log($"[Jump Triggered]  velocity.y={velocity.y:F2}, normal={groundNormal}");
             }
         }
         else
@@ -107,7 +123,6 @@ public class PlayerMovement : MonoBehaviour
             {
                 velocity.y = Mathf.Sqrt(jumpHeight * -2f * gravity);
                 jumpBufferTimer = 0f;
-                // Debug.Log($"[Coyote Jump]  velocity.y={velocity.y:F2}");
             }
         }
 
@@ -116,6 +131,16 @@ public class PlayerMovement : MonoBehaviour
         motion.y = 0f;
         cc.Move(motion);
         cc.Move(new Vector3(0f, velocity.y, 0f) * Time.deltaTime);
+
+        // --- Animator sync ---
+        if (animator != null)
+        {
+            // magnitude of intended planar motion (0..moveSpeed) → normalize to 0..1
+            float planSpeed01 = Mathf.Clamp01(currentMove.magnitude / Mathf.Max(0.001f, moveSpeed));
+            if (!string.IsNullOrEmpty(speedParam)) animator.SetFloat(speedParam, planSpeed01);
+            if (!string.IsNullOrEmpty(isGroundedParam)) animator.SetBool(isGroundedParam, grounded);
+            if (!string.IsNullOrEmpty(yVelParam)) animator.SetFloat(yVelParam, velocity.y);
+        }
     }
 
     void GroundCheck()
@@ -134,15 +159,11 @@ public class PlayerMovement : MonoBehaviour
             groundNormal = hit.normal;
             float angle = Vector3.Angle(Vector3.up, groundNormal);
             bool validGround = angle <= maxGroundAngle;
-            bool prev = grounded;
 
             grounded = validGround;
 
             if (hit.distance > castDistance * 0.9f && velocity.y <= 0f)
                 grounded = false;
-
-            // if (grounded != prev || Input.GetButtonDown("Jump"))
-            //     Debug.Log($"[GroundCheck] grounded={grounded}, angle={angle:F1}, velY={velocity.y:F2}");
         }
         else
         {
