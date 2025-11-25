@@ -74,6 +74,7 @@ First Person
 #### Tool & Torch Upgrades
 - **Pickaxe Levels**: Affect mining speed, range, and ore type compatibility.
 - **Torch Upgrades**: Extend burn time, radius, and can include special torches (e.g. crystal torches for infinite light but small radius).
+- ****
 
 #### Score System
 | Factor | Description | Effect |

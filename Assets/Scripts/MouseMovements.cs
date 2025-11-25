@@ -27,7 +27,7 @@ public class MouseMovement : MonoBehaviour
 
         // --- Vertical rotation (pitch) ---
         xRotation -= mouseY;
-        xRotation = Mathf.Clamp(xRotation, -90f, 40f);
+        xRotation = Mathf.Clamp(xRotation, -90f, 55f);
 
         // apply to camera pivot (this GameObject)
         transform.localRotation = Quaternion.Euler(xRotation, 0f, 0f);
