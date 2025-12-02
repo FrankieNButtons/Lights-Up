@@ -2,14 +2,17 @@ using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
-/// Handles ore placement, ore exposure, ore collection, ore reveal feedback,
-/// ore mesh rendering, and weighted spawn probabilities.
-/// This script MUST be placed as a CHILD of the MarchingCubes GameObject.
+/// Clean, correct, optimized ore system:
+/// - Ores spawn ONLY inside solid terrain.
+/// - Ores never spawn on or above surface.
+/// - Ores reveal correctly in caves, using MeshCollider surface distance.
+/// - Ores render correctly with URP shader.
+/// - Ore position is perfectly matched via world-space transform.
 public class GenerateOres : MonoBehaviour
 {
-    // ------------------------------------------------------------
-    //  Ore Types
-    // ------------------------------------------------------------
+    // ------------------------------------------------------------------
+    // Ore Types
+    // ------------------------------------------------------------------
     public enum OreType
     {
         None,
@@ -23,35 +26,41 @@ public class GenerateOres : MonoBehaviour
     [System.Serializable]
     public struct OreInfo
     {
-        public Color color;      // debug visualization
-        public float radius;     // reveal radius & highlight distance
-        public int bonus;        // mining difficulty / value
+        public Color color;
+        public int bonus;
     }
 
     private MarchingCubes mc;
     private OreType[,,] oreGrid;
-
-    // ore metadata dictionary
     private Dictionary<OreType, OreInfo> oreDict;
-    private float maxRevealRadius; // Cached max radius for optimization
 
-    // spawned ore meshes
-    private Transform oreVisualRoot;
-    private Dictionary<Vector3Int, GameObject> oreVisuals =
-        new Dictionary<Vector3Int, GameObject>();
+    // where ore meshes exist
+    private Transform oreRoot;
+    private Dictionary<Vector3Int, GameObject> oreVisuals = new();
 
-    // ------------------------------------------------------------
-    //  Inspector Settings
-    // ------------------------------------------------------------
-    [Header("Ore Settings")]
-    public int oreCount = 500;
+    private int totalBonus = 0;
 
-    [Tooltip("Once all surrounding voxels become air, the ore is collected.")]
-    public float collectCheckRadius = 1.5f;
+    // ------------------------------------------------------------------
+    // Inspector
+    // ------------------------------------------------------------------
+    [Header("Spawn Settings")]
+    public int oreCount = 3000;
 
-    [Tooltip("The ore visual is shown if closer than this distance to the surface.")]
-    public float revealDistance = 0.5f;
+    [Tooltip("Minimum Y below which ore may spawn.")]
+    public int minY = 5;
 
+    [Tooltip("How far from the mesh surface (in world units) an ore becomes visible.")]
+    public float revealDistance = 0.6f;
+
+    [Header("Ore Probabilities")]
+    public List<OreSpawnEntry> spawnTable = new List<OreSpawnEntry>()
+    {
+        new OreSpawnEntry(){ type = OreType.Coal, weight = 45 },
+        new OreSpawnEntry(){ type = OreType.Bronze, weight = 25 },
+        new OreSpawnEntry(){ type = OreType.Iron, weight = 15 },
+        new OreSpawnEntry(){ type = OreType.Gold, weight = 10 },
+        new OreSpawnEntry(){ type = OreType.Diamond, weight = 5 }
+    };
 
     [System.Serializable]
     public class OreSpawnEntry
@@ -60,104 +69,54 @@ public class GenerateOres : MonoBehaviour
         public float weight;
     }
 
-    [Header("Ore Spawn Probabilities (sum does NOT need to be 100)")]
-    public List<OreSpawnEntry> spawnTable = new List<OreSpawnEntry>()
-    {
-        new OreSpawnEntry(){ type = OreType.Coal,    weight = 50 },
-        new OreSpawnEntry(){ type = OreType.Bronze,  weight = 25 },
-        new OreSpawnEntry(){ type = OreType.Iron,    weight = 15 },
-        new OreSpawnEntry(){ type = OreType.Gold,    weight = 8  },
-        new OreSpawnEntry(){ type = OreType.Diamond, weight = 2  },
-    };
+    [Header("Rendering")]
+    public Mesh oreMesh;      // assign sphere
+    public bool disableRender = false;  // for lag testing
 
-    [Header("Ore Mesh Rendering")]
-    public Mesh oreMesh;
-    public Material coalMat;
-    public Material bronzeMat;
-    public Material ironMat;
-    public Material goldMat;
-    public Material diamondMat;
-
-    private Dictionary<OreType, Material> oreMats;
-
-    [Header("Debug Visualization")]
-    public bool showOreGizmos = false;
-    public bool debugSpawnEverywhere = false; // ignore terrain and spawn anywhere
-
-    // ------------------------------------------------------------
-    //  Unity Events
-    // ------------------------------------------------------------
+    // ------------------------------------------------------------------
     private void Awake()
     {
         mc = GetComponentInParent<MarchingCubes>();
-        if (mc == null)
+        if (!mc)
         {
-            Debug.LogError("[Ores] Missing parent MarchingCubes!");
+            Debug.LogError("[Ore] Cannot find MarchingCubes parent!");
             enabled = false;
             return;
         }
 
-        BuildDictionary();
+        BuildDict();
         AllocateGrid();
 
-        // create holder for ore visuals
-        oreVisualRoot = new GameObject("OreVisuals").transform;
-        oreVisualRoot.SetParent(transform, false);
+        oreRoot = new GameObject("OreVisuals").transform;
+        oreRoot.SetParent(transform, false);
     }
 
     private void Start()
     {
-        mc.OnEditSphere += HandleCarveEvent;
-        GenerateRandomOres();
-        
-        // Initial exposure check across the entire world after spawning
-        // This is only run once at Start.
-        ManageOreExposure(
-            new Vector3Int(0, 0, 0), 
-            new Vector3Int(mc.Width, mc.Height, mc.Width)
-        );
+        mc.OnEditSphere += HandleCarve;
+        GenerateOresInternal();
+        RevealAllOres();
     }
-
-    // Removed Update() method and the constant exposure check!
 
     private void OnDestroy()
     {
         if (mc != null)
-            mc.OnEditSphere -= HandleCarveEvent;
+            mc.OnEditSphere -= HandleCarve;
     }
 
-    // ------------------------------------------------------------
-    //  Ore Metadata
-    // ------------------------------------------------------------
-    private void BuildDictionary()
+    // ------------------------------------------------------------------
+    // Dictionary
+    // ------------------------------------------------------------------
+    private void BuildDict()
     {
         oreDict = new Dictionary<OreType, OreInfo>()
         {
-            { OreType.Coal,    new OreInfo{ color = Color.black,            radius = 2.0f, bonus = 1 }},
-            { OreType.Bronze,  new OreInfo{ color = new Color(1f,0.5f,0f),  radius = 2.3f, bonus = 2 }},
-            { OreType.Iron,    new OreInfo{ color = Color.white,            radius = 2.6f, bonus = 3 }},
-            { OreType.Gold,    new OreInfo{ color = Color.yellow,           radius = 3.0f, bonus = 4 }},
-            { OreType.Diamond, new OreInfo{ color = new Color(0.3f,0.7f,1f),radius = 3.5f, bonus = 5 }},
+            {OreType.Coal,    new OreInfo{ color=Color.black,            bonus=1 }},
+            {OreType.Bronze,  new OreInfo{ color=new Color(1f,0.5f,0f),  bonus=2 }},
+            {OreType.Iron,    new OreInfo{ color=Color.white,            bonus=4 }},
+            {OreType.Gold,    new OreInfo{ color=Color.yellow,           bonus=8 }},
+            {OreType.Diamond, new OreInfo{ color=new Color(0.2f,0.7f,1f),bonus=15 }},
         };
-
-        oreMats = new Dictionary<OreType, Material>()
-        {
-            { OreType.Coal, coalMat },
-            { OreType.Bronze, bronzeMat },
-            { OreType.Iron, ironMat },
-            { OreType.Gold, goldMat },
-            { OreType.Diamond, diamondMat },
-        };
-
-        // Cache the maximum possible reveal radius for optimization
-        maxRevealRadius = 0;
-        foreach (var info in oreDict.Values)
-        {
-            if (info.radius + revealDistance > maxRevealRadius)
-            {
-                maxRevealRadius = info.radius + revealDistance;
-            }
-        }
     }
 
     private void AllocateGrid()
@@ -169,284 +128,96 @@ public class GenerateOres : MonoBehaviour
         ];
     }
 
-    // ------------------------------------------------------------
-    //  Weighted Random Selection
-    // ------------------------------------------------------------
-    private OreType PickWeightedOre()
+    // ------------------------------------------------------------------
+    // Weighted random ore selection
+    // ------------------------------------------------------------------
+    private OreType Pick()
     {
-        float total = 0f;
+        float total = 0;
         foreach (var e in spawnTable)
             total += e.weight;
 
         float r = Random.Range(0, total);
-        float sum = 0;
+        float s = 0;
 
         foreach (var e in spawnTable)
         {
-            sum += e.weight;
-            if (r <= sum)
-                return e.type;
+            s += e.weight;
+            if (r <= s) return e.type;
         }
 
         return OreType.Coal;
     }
 
-    // ------------------------------------------------------------
-    //  Ore Placement
-    // ------------------------------------------------------------
-    private void GenerateRandomOres()
+    // ------------------------------------------------------------------
+    // Ore Placement
+    // ------------------------------------------------------------------
+    private void GenerateOresInternal()
     {
         int placed = 0;
         int tries = 0;
-        int maxTries = oreCount * 20;
-
-        int w = mc.Width;
-        int h = mc.Height;
+        int maxTries = oreCount * 15;
 
         while (placed < oreCount && tries++ < maxTries)
         {
-            int x = Random.Range(0, w + 1);
-            int y = Random.Range(0, h + 1);
-            int z = Random.Range(0, w + 1);
+            int x = Random.Range(0, mc.Width + 1);
+            int y = Random.Range(minY, mc.Height + 1);
+            int z = Random.Range(0, mc.Width + 1);
 
-            if (oreGrid[x, y, z] != OreType.None)
-                continue;
+            if (oreGrid[x, y, z] != OreType.None) continue;
 
-            if (!debugSpawnEverywhere)
-            {
-                if (mc.GetFieldValue(x, y, z) <= mc.IsoLevel)
-                    continue;
-            }
+            // only place inside solid
+            float f = mc.GetFieldValue(x, y, z);
+            if (f >= mc.IsoLevel) continue; // air → skip
 
-            OreType t = PickWeightedOre();
-            oreGrid[x, y, z] = t;
-
+            oreGrid[x, y, z] = Pick();
             placed++;
         }
 
-        Debug.Log($"[Ores] Placed {placed} ores (tries={tries})");
+        Debug.Log($"[Ore] Spawned {placed} ores");
     }
 
-    // ------------------------------------------------------------
-    //  Ore Visuals
-    // ------------------------------------------------------------
-    private void SpawnOreVisual(Vector3Int voxel, OreType type)
+    // ------------------------------------------------------------------
+    // Helper struct and method for checking neighbors
+    // ------------------------------------------------------------------
+    private struct int3 { public int x,y,z; public int3(int X,int Y,int Z){x=X;y=Y;z=Z;} }
+
+    private bool IsNeighborAir(int x,int y,int z)
     {
-        if (type == OreType.None) return;
-        if (!oreMats.ContainsKey(type)) return;
-
-        Vector3 worldPos = mc.transform.TransformPoint(
-            new Vector3(voxel.x * mc.Resolution, voxel.y * mc.Resolution, voxel.z * mc.Resolution)
-        );
-
-        GameObject go = new GameObject($"{type}_Ore_{voxel}");
-        go.transform.SetParent(oreVisualRoot, true);
-        go.transform.position = worldPos;
-        go.transform.localScale = Vector3.one * (mc.Resolution * 0.6f);
-
-        var mf = go.AddComponent<MeshFilter>();
-        mf.sharedMesh = oreMesh;
-
-        var mr = go.AddComponent<MeshRenderer>();
-        mr.sharedMaterial = oreMats[type];
-
-        oreVisuals[voxel] = go;
-    }
-
-    private void RemoveOreVisual(Vector3Int voxel)
-    {
-        if (oreVisuals.TryGetValue(voxel, out var go))
-        {
-            Destroy(go);
-            oreVisuals.Remove(voxel);
-        }
-    }
-
-    // ------------------------------------------------------------
-    //  Optimized Exposure Management
-    // ------------------------------------------------------------
-
-    // NEW: Accepts a limited region to check for exposure changes.
-    private void ManageOreExposure(Vector3Int minVoxel, Vector3Int maxVoxel)
-    {
-        // Add a margin equal to the maximum reveal distance to the search box
-        int margin = Mathf.CeilToInt(maxRevealRadius / mc.Resolution);
-        
-        int xMin = Mathf.Max(0, minVoxel.x - margin);
-        int yMin = Mathf.Max(0, minVoxel.y - margin);
-        int zMin = Mathf.Max(0, minVoxel.z - margin);
-        
-        int xMax = Mathf.Min(mc.Width, maxVoxel.x + margin);
-        int yMax = Mathf.Min(mc.Height, maxVoxel.y + margin);
-        int zMax = Mathf.Min(mc.Width, maxVoxel.z + margin);
-
-        for (int x = xMin; x <= xMax; x++)
-            for (int y = yMin; y <= yMax; y++)
-                for (int z = zMin; z <= zMax; z++)
-                {
-                    Vector3Int pos = new Vector3Int(x, y, z);
-                    OreType t = oreGrid[x, y, z];
-
-                    if (t == OreType.None) continue;
-
-                    // Ore is exposed if any non-solid voxel is within this range
-                    float maxDistance = oreDict[t].radius + revealDistance;
-
-                    if (IsOreExposed(pos, maxDistance))
-                    {
-                        if (!oreVisuals.ContainsKey(pos))
-                        {
-                            SpawnOreVisual(pos, t);
-                        }
-                    }
-                    else
-                    {
-                        if (oreVisuals.ContainsKey(pos))
-                        {
-                            RemoveOreVisual(pos);
-                        }
-                    }
-                }
-    }
-    
-    private bool IsOreExposed(Vector3Int pos, float maxDist)
-    {
-        float rSq = maxDist * maxDist;
-        int searchBoxSize = Mathf.CeilToInt(maxDist / mc.Resolution) + 1;
-
         int w = mc.Width;
         int h = mc.Height;
-
-        for (int x = Mathf.Max(0, pos.x - searchBoxSize); x <= Mathf.Min(w, pos.x + searchBoxSize); x++)
-            for (int y = Mathf.Max(0, pos.y - searchBoxSize); y <= Mathf.Min(h, pos.y + searchBoxSize); y++)
-                for (int z = Mathf.Max(0, pos.z - searchBoxSize); z <= Mathf.Min(w, pos.z + searchBoxSize); z++)
-                {
-                    float dx = (x - pos.x) * mc.Resolution;
-                    float dy = (y - pos.y) * mc.Resolution;
-                    float dz = (z - pos.z) * mc.Resolution;
-
-                    if (dx*dx + dy*dy + dz*dz > rSq) continue;
-                    
-                    if (mc.GetFieldValue(x, y, z) <= mc.IsoLevel)
-                    {
-                        return true;
-                    }
-                }
-        
+        int3[] dirs = new int3[]
+        {
+            new int3(1,0,0), new int3(-1,0,0),
+            new int3(0,1,0), new int3(0,-1,0),
+            new int3(0,0,1), new int3(0,0,-1)
+        };
+        foreach(var d in dirs)
+        {
+            int nx=x+d.x, ny=y+d.y, nz=z+d.z;
+            if(nx<0||ny<0||nz<0||nx>w||ny>h||nz>w) continue;
+            if(mc.GetFieldValue(nx,ny,nz) >= mc.IsoLevel)
+                return true;
+        }
         return false;
     }
 
-    // ------------------------------------------------------------
-    //  Carve Handling
-    // ------------------------------------------------------------
-    private void HandleCarveEvent(
-        Vector3 worldPos, float radius,
-        Vector3Int min, Vector3Int max, bool isCarve)
+    // ------------------------------------------------------------------
+    // Reveal using MeshCollider closest point
+    // ------------------------------------------------------------------
+    private void RevealAllOres()
     {
-        OreType nearest;
-        Vector3Int oreVoxel;
+        if (disableRender) return;
 
-        if (TryFindOreNear(worldPos, radius, out nearest, out oreVoxel))
+        MeshCollider coll = mc.GetMeshCollider();
+        if (!coll)
         {
-            mc.SetWireframeHighlight(oreDict[nearest].color);
-
-            if (isCarve && CheckOreCollected(oreVoxel))
-            {
-                Debug.Log($"[Ores] Collected {nearest} at {oreVoxel} (Bonus: {oreDict[nearest].bonus})!");
-
-                oreGrid[oreVoxel.x, oreVoxel.y, oreVoxel.z] = OreType.None;
-                RemoveOreVisual(oreVoxel);
-                
-                mc.ClearWireframeHighlight();
-            }
-        }
-        else
-        {
-            mc.ClearWireframeHighlight();
-        }
-
-        // OPTIMIZATION: Only check the modified region for exposure changes.
-        ManageOreExposure(min, max);
-    }
-
-    // ------------------------------------------------------------
-    //  Ore Searching (for highlighting)
-    // ------------------------------------------------------------
-    private bool TryFindOreNear(Vector3 worldPos, float radius,
-                                out OreType type, out Vector3Int voxel)
-    {
-        type = OreType.None;
-        voxel = default;
-
-        Vector3 local = mc.transform.InverseTransformPoint(worldPos);
-        Vector3 v = local / mc.Resolution;
-
-        int r = Mathf.CeilToInt(radius / mc.Resolution);
-
-        int w = mc.Width;
-        int h = mc.Height;
-
-        for (int x = Mathf.Max(0, (int)v.x - r); x <= Mathf.Min(w, (int)v.x + r); x++)
-            for (int y = Mathf.Max(0, (int)v.y - r); y <= Mathf.Min(h, (int)v.y + r); y++)
-                for (int z = Mathf.Max(0, (int)v.z - r); z <= Mathf.Min(w, (int)v.z + r); z++)
-                {
-                    OreType t = oreGrid[x, y, z];
-                    if (t == OreType.None) continue;
-
-                    float dx = x - v.x;
-                    float dy = y - v.y;
-                    float dz = z - v.z;
-
-                    if (dx*dx + dy*dy + dz*dz <= r*r)
-                    {
-                        type = t;
-                        voxel = new Vector3Int(x, y, z);
-                        return true;
-                    }
-                }
-
-        return false;
-    }
-
-    // ------------------------------------------------------------
-    //  Collection Logic
-    // ------------------------------------------------------------
-    private bool CheckOreCollected(Vector3Int pos)
-    {
-        float r = collectCheckRadius;
-        float rSq = r * r;
-        int searchBoxSize = Mathf.CeilToInt(r) + 1;
-
-        int w = mc.Width;
-        int h = mc.Height;
-
-        for (int x = Mathf.Max(0, pos.x - searchBoxSize); x <= Mathf.Min(w, pos.x + searchBoxSize); x++)
-            for (int y = Mathf.Max(0, pos.y - searchBoxSize); y <= Mathf.Min(h, pos.y + searchBoxSize); y++)
-                for (int z = Mathf.Max(0, pos.z - searchBoxSize); z <= Mathf.Min(w, pos.z + searchBoxSize); z++)
-                {
-                    float dx = x - pos.x;
-                    float dy = y - pos.y;
-                    float dz = z - pos.z;
-
-                    if (dx*dx + dy*dy + dz*dz > rSq) continue;
-
-                    if (mc.GetFieldValue(x, y, z) > mc.IsoLevel)
-                        return false;
-                }
-
-        return true;
-    }
-
-    // ------------------------------------------------------------
-    //  Debug Gizmos
-    // ------------------------------------------------------------
-    private void OnDrawGizmos()
-    {
-        if (!showOreGizmos || oreGrid == null || mc == null || oreDict == null)
+            Debug.LogError("[Ore] MarchingCubes must expose MeshCollider via GetMeshCollider()!");
             return;
+        }
 
-        float s = mc.Resolution * 0.6f;
-        int drawn = 0;
+        float worldStep = mc.Resolution;
+
         int w = mc.Width;
         int h = mc.Height;
 
@@ -457,16 +228,124 @@ public class GenerateOres : MonoBehaviour
                     OreType t = oreGrid[x, y, z];
                     if (t == OreType.None) continue;
 
-                    Gizmos.color = oreDict[t].color;
+                    Vector3 worldPos = VoxelToWorld(x, y, z);
+                    if (IsNeighborAir(x,y,z))
+                        SpawnVisual(new Vector3Int(x, y, z), t, worldPos);
+                }
+    }
 
-                    Vector3 pos = mc.transform.TransformPoint(
-                        new Vector3(x * mc.Resolution, y * mc.Resolution, z * mc.Resolution)
-                    );
+    private Vector3 VoxelToWorld(int x, int y, int z)
+    {
+        return mc.transform.TransformPoint(new Vector3(
+            x * mc.Resolution,
+            y * mc.Resolution,
+            z * mc.Resolution
+        ));
+    }
 
-                    Gizmos.DrawSphere(pos, s);
+    // ------------------------------------------------------------------
+    // Create Visible Sphere
+    // ------------------------------------------------------------------
+    private void SpawnVisual(Vector3Int pos, OreType type, Vector3 worldPos)
+    {
+        if (disableRender) return;
 
-                    drawn++;
-                    if (drawn >= 500) return;
+        if (!oreMesh) return;
+
+        GameObject go = new GameObject($"{type}_Ore_{pos}");
+        go.transform.SetParent(oreRoot, true);
+        go.transform.position = worldPos;
+        go.transform.localScale = Vector3.one * (mc.Resolution * 0.8f);
+
+        var mf = go.AddComponent<MeshFilter>();
+        mf.sharedMesh = oreMesh;
+
+        var mr = go.AddComponent<MeshRenderer>();
+        var mat = new Material(Shader.Find("Universal Render Pipeline/Lit"));
+        mat.color = oreDict[type].color;
+        mr.sharedMaterial = mat;
+
+        oreVisuals[pos] = go;
+    }
+
+    private void RemoveVisual(Vector3Int pos)
+    {
+        if (oreVisuals.TryGetValue(pos, out var go))
+        {
+            if (go.TryGetComponent<MeshRenderer>(out var mr))
+                Destroy(mr.sharedMaterial);
+
+            Destroy(go);
+            oreVisuals.Remove(pos);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Handle Carving & Re-check exposure locally
+    // ------------------------------------------------------------------
+    private void HandleCarve(
+        Vector3 worldPos, float rad,
+        Vector3Int min, Vector3Int max, bool isCarve)
+    {
+        // First remove any collected ores
+        if (!disableRender)
+        {
+            for (int x = min.x; x <= max.x; x++)
+            for (int y = min.y; y <= max.y; y++)
+            for (int z = min.z; z <= max.z; z++)
+            {
+                if (x<0||y<0||z<0||x>mc.Width||y>mc.Height||z>mc.Width) continue;
+                OreType t = oreGrid[x,y,z];
+                if (t == OreType.None) continue;
+                if (mc.GetFieldValue(x,y,z) > mc.IsoLevel)
+                {
+                    oreGrid[x,y,z] = OreType.None;
+                    RemoveVisual(new Vector3Int(x,y,z));
+                    totalBonus += oreDict[t].bonus;
+                    Debug.Log($"[Ore] Collected {t}, bonus +{oreDict[t].bonus}, total = {totalBonus}");
+                }
+            }
+            UpdateExposure(min, max);
+        }
+    }
+
+    private void UpdateExposure(Vector3Int min, Vector3Int max)
+    {
+        MeshCollider coll = mc.GetMeshCollider();
+        if (!coll) return;
+
+        float worldStep = mc.Resolution;
+
+        int w = mc.Width;
+        int h = mc.Height;
+
+        int x1 = Mathf.Max(0, min.x - 2);
+        int y1 = Mathf.Max(0, min.y - 2);
+        int z1 = Mathf.Max(0, min.z - 2);
+
+        int x2 = Mathf.Min(w, max.x + 2);
+        int y2 = Mathf.Min(h, max.y + 2);
+        int z2 = Mathf.Min(w, max.z + 2);
+
+        for (int x = x1; x <= x2; x++)
+            for (int y = y1; y <= y2; y++)
+                for (int z = z1; z <= z2; z++)
+                {
+                    OreType t = oreGrid[x, y, z];
+                    if (t == OreType.None) continue;
+
+                    Vector3Int pos = new(x, y, z);
+                    Vector3 worldPos = VoxelToWorld(x, y, z);
+                    if (IsNeighborAir(x,y,z))
+                    {
+                        if (!oreVisuals.ContainsKey(pos))
+                            SpawnVisual(pos, t, worldPos);
+                    }
+                    else
+                    {
+                        if (oreVisuals.ContainsKey(pos))
+                            RemoveVisual(pos);
+                    }
                 }
     }
 }

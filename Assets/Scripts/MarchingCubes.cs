@@ -55,6 +55,10 @@ public class MarchingCubes : MonoBehaviour
     /// <summary>
     /// Optional read-only access for external systems (ores, etc.).
     /// </summary>
+    public MeshCollider GetMeshCollider()
+    {
+        return _mc;
+    }
     public float GetFieldValue(int x, int y, int z) => _field[x, y, z];
 
     // Cached cell meshes
@@ -108,6 +112,11 @@ public class MarchingCubes : MonoBehaviour
         _mf = GetComponent<MeshFilter>();
         _mc = GetComponent<MeshCollider>();
         _mr = GetComponent<MeshRenderer>();
+
+        _mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
+        _mr.receiveShadows = true;
+
+
         EnsureWireMat();
         RebuildAll();
     }
@@ -142,38 +151,38 @@ public class MarchingCubes : MonoBehaviour
     private void BuildField()
     {
         for (int x = 0; x <= width; x++)
-        for (int y = 0; y <= height; y++)
-        for (int z = 0; z <= width; z++)
-        {
-            float v;
-            if (mode == Mode.Volumetric3D)
-            {
-                v = PerlinNoise3D(
-                    (x / (float)width) * volNoiseScale,
-                    (y / (float)height) * volNoiseScale,
-                    (z / (float)width) * volNoiseScale
-                );
-            }
-            else
-            {
-                float nx = (x / (float)width) * terrainNoiseScale + noiseOffset.x;
-                float nz = (z / (float)width) * terrainNoiseScale + noiseOffset.y;
-                float h = FBM2D(nx, nz, octaves, lacunarity, gain) - 0.5f;
-                float targetY = (0.5f + h * verticalScale) * height;
-                float sdf = (y - targetY);
-                v = Mathf.InverseLerp(-surfaceThickness, surfaceThickness, sdf);
-            }
-            _field[x, y, z] = v;
-        }
+            for (int y = 0; y <= height; y++)
+                for (int z = 0; z <= width; z++)
+                {
+                    float v;
+                    if (mode == Mode.Volumetric3D)
+                    {
+                        v = PerlinNoise3D(
+                            (x / (float)width) * volNoiseScale,
+                            (y / (float)height) * volNoiseScale,
+                            (z / (float)width) * volNoiseScale
+                        );
+                    }
+                    else
+                    {
+                        float nx = (x / (float)width) * terrainNoiseScale + noiseOffset.x;
+                        float nz = (z / (float)width) * terrainNoiseScale + noiseOffset.y;
+                        float h = FBM2D(nx, nz, octaves, lacunarity, gain) - 0.5f;
+                        float targetY = (0.5f + h * verticalScale) * height;
+                        float sdf = (y - targetY);
+                        v = Mathf.InverseLerp(-surfaceThickness, surfaceThickness, sdf);
+                    }
+                    _field[x, y, z] = v;
+                }
     }
 
     // ---- Marching logic ----
     private void MarchAllCells()
     {
         for (int x = 0; x < width; x++)
-        for (int y = 0; y < height; y++)
-        for (int z = 0; z < width; z++)
-            MarchSingleCell(x, y, z, true);
+            for (int y = 0; y < height; y++)
+                for (int z = 0; z < width; z++)
+                    MarchSingleCell(x, y, z, true);
     }
 
     private void MarchSingleCell(int x, int y, int z, bool force)
@@ -327,17 +336,17 @@ public class MarchingCubes : MonoBehaviour
         int maxZ = Mathf.Min(width, Mathf.CeilToInt(centerV.z + rVox));
 
         for (int x = minX; x <= maxX; x++)
-        for (int y = minY; y <= maxY; y++)
-        for (int z = minZ; z <= maxZ; z++)
-        {
-            float dx = x - centerV.x;
-            float dy = y - centerV.y;
-            float dz = z - centerV.z;
-            float d2 = dx * dx + dy * dy + dz * dz;
-            if (d2 > r2) continue;
-            float t = 1f - Mathf.Sqrt(d2) / rVox;
-            _field[x, y, z] = Mathf.Clamp01(_field[x, y, z] + delta * t);
-        }
+            for (int y = minY; y <= maxY; y++)
+                for (int z = minZ; z <= maxZ; z++)
+                {
+                    float dx = x - centerV.x;
+                    float dy = y - centerV.y;
+                    float dz = z - centerV.z;
+                    float d2 = dx * dx + dy * dy + dz * dz;
+                    if (d2 > r2) continue;
+                    float t = 1f - Mathf.Sqrt(d2) / rVox;
+                    _field[x, y, z] = Mathf.Clamp01(_field[x, y, z] + delta * t);
+                }
 
         minV = new Vector3Int(Mathf.Max(minX - 1, 0), Mathf.Max(minY - 1, 0), Mathf.Max(minZ - 1, 0));
         maxV = new Vector3Int(Mathf.Min(maxX + 1, width), Mathf.Min(maxY + 1, height), Mathf.Min(maxZ + 1, width));
@@ -353,13 +362,13 @@ public class MarchingCubes : MonoBehaviour
         int maxZ = Mathf.Min(width - 1, max.z);
 
         for (int x = minX; x <= maxX; x++)
-        for (int y = minY; y <= maxY; y++)
-        for (int z = minZ; z <= maxZ; z++)
-        {
-            int id = CellIndex(x, y, z);
-            _cellMeshes[id].dirty = true;
-            MarchSingleCell(x, y, z, true);
-        }
+            for (int y = minY; y <= maxY; y++)
+                for (int z = minZ; z <= maxZ; z++)
+                {
+                    int id = CellIndex(x, y, z);
+                    _cellMeshes[id].dirty = true;
+                    MarchSingleCell(x, y, z, true);
+                }
         BuildMesh();
     }
 
@@ -444,12 +453,12 @@ public class MarchingCubes : MonoBehaviour
     {
         if (!visualizeNoise || _field == null) return;
         for (int x = 0; x <= width; x++)
-        for (int y = 0; y <= height; y++)
-        for (int z = 0; z <= width; z++)
-        {
-            float v = _field[x, y, z];
-            Gizmos.color = new Color(v, v, v, 1f);
-            Gizmos.DrawSphere(new Vector3(x * resolution, y * resolution, z * resolution), 0.2f * resolution);
-        }
+            for (int y = 0; y <= height; y++)
+                for (int z = 0; z <= width; z++)
+                {
+                    float v = _field[x, y, z];
+                    Gizmos.color = new Color(v, v, v, 1f);
+                    Gizmos.DrawSphere(new Vector3(x * resolution, y * resolution, z * resolution), 0.2f * resolution);
+                }
     }
 }

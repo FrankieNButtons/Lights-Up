@@ -35,7 +35,7 @@ public class PlayerMovement : MonoBehaviour
         cc = GetComponent<CharacterController>();
         // Set essential CharacterController properties
         cc.slopeLimit = Mathf.Clamp(maxGroundAngle, 30f, 80f);
-        cc.stepOffset = 0.35f;
+        cc.stepOffset = 0.01f;
     }
 
     void Update()
