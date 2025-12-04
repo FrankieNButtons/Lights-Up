@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Rendering; // Required for ShadowCastingMode
 
 /// Marching Cubes terrain with efficient local editing.
 /// Keeps old terrain intact — only updates cubes touched by edit sphere.
@@ -113,9 +114,9 @@ public class MarchingCubes : MonoBehaviour
         _mc = GetComponent<MeshCollider>();
         _mr = GetComponent<MeshRenderer>();
 
-        _mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
+        // FIX 1: Force TwoSided shadows so the cave roof blocks sunlight
+        _mr.shadowCastingMode = ShadowCastingMode.TwoSided;
         _mr.receiveShadows = true;
-
 
         EnsureWireMat();
         RebuildAll();
@@ -245,28 +246,69 @@ public class MarchingCubes : MonoBehaviour
         return p1 + Mathf.Clamp01(t) * (p2 - p1);
     }
 
-    // ---- Combine cached cell meshes into one ----
+    // ---- Combine cached cell meshes into one with Vertex Welding ----
+    // FIX 2: This function is the key to stopping "light leaks".
+    // It merges duplicate vertices so the mesh is solid (watertight).
     private void BuildMesh()
     {
         _verts.Clear();
         _tris.Clear();
         _uvs.Clear();
-        int offset = 0;
+
+        // Temporary buffers to collect raw data
+        List<Vector3> rawVerts = new List<Vector3>();
+        List<Vector2> rawUVs = new List<Vector2>();
+        List<int> rawTris = new List<int>();
+
+        // 1. Gather all raw data from dirty/clean cells
         foreach (var cell in _cellMeshes)
         {
             if (cell.verts == null || cell.verts.Count == 0) continue;
-            _verts.AddRange(cell.verts);
-            _uvs.AddRange(cell.uvs);
+
+            int baseIndex = rawVerts.Count;
+            rawVerts.AddRange(cell.verts);
+            rawUVs.AddRange(cell.uvs);
+
             for (int i = 0; i < cell.tris.Count; i++)
-                _tris.Add(offset + cell.tris[i]);
-            offset += cell.verts.Count;
+            {
+                rawTris.Add(baseIndex + cell.tris[i]);
+            }
         }
 
-        var mesh = new Mesh { indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
+        // 2. Weld Vertices
+        // We use a dictionary to find duplicate positions and share indices.
+        // This ensures Triangle A and Triangle B share the *same* vertex, closing the gap.
+        Dictionary<Vector3, int> vertMap = new Dictionary<Vector3, int>();
+
+        for (int i = 0; i < rawVerts.Count; i++)
+        {
+            Vector3 v = rawVerts[i];
+            if (!vertMap.TryGetValue(v, out int sharedIndex))
+            {
+                // First time seeing this vertex, add it to final mesh
+                sharedIndex = _verts.Count;
+                vertMap[v] = sharedIndex;
+                _verts.Add(v);
+                _uvs.Add(rawUVs[i]);
+            }
+            // Remap triangle to point to the shared index
+        }
+
+        // 3. Rebuild triangles using the welded indices
+        for (int i = 0; i < rawTris.Count; i++)
+        {
+            _tris.Add(vertMap[rawVerts[rawTris[i]]]);
+        }
+
+        // 4. Create and assign mesh
+        var mesh = new Mesh { indexFormat = IndexFormat.UInt32 };
         mesh.SetVertices(_verts);
         mesh.SetTriangles(_tris, 0);
         mesh.SetUVs(0, _uvs);
-        mesh.RecalculateNormals();
+        
+        // Welding vertices allows RecalculateNormals to produce Smooth Normals
+        // which looks better for organic caves and further hides seams.
+        mesh.RecalculateNormals(); 
         mesh.RecalculateBounds();
 
         if (_mf == null) _mf = GetComponent<MeshFilter>();
@@ -294,6 +336,8 @@ public class MarchingCubes : MonoBehaviour
     }
 
     // ---- Editing API ----
+
+    // Added these back so your DestroyCube script works
     public void CarveSphere(Vector3 worldPos, float radius, float intensity = 1f)
     {
         if (_field == null) return;

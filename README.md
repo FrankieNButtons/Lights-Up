@@ -141,7 +141,7 @@ Players must balance their **torch placement**, **energy consumption**, and **gr
 ### 2025-10-20
 **Modifing the `Destroy` system to a Interval-timed One**:
 ### 2025-10-25
-**Finish Rescaling the world and make Marching Cube Editing an partial update to fix the performance issue**
+**Finish Rescaling the world and make Marching Cube Editing an partial update to fix the performance issue**: 
 ### 2025-10-29
 **Setting Up light system and destroying particle system**:
 ### 2025-10-30
@@ -151,4 +151,13 @@ Players must balance their **torch placement**, **energy consumption**, and **gr
 **Modeling for Miner Player and Pickaxes**: 
 ### 2025-11-07
 **Finally Got the Pickaxe and Miner Player, rendered out from Blender**: The miner is modified from this [model](https://sketchfab.com/3d-models/miner-e7e6abeac3b0442b8e7851c542806175)
-### 
+### 2025-11-13
+**All Animation keyyed**: With three animation of Miner: Walk, Idle, Breaking made, waiting for animator to set up.
+### 2025-11-20
+**Finally got Animator Fixed**: With the help of Creed, I got the Loop of Animation setted, and folloe the instruction of the documentation of animator, I fix the transition and scripts, the player animatuion.
+### 2025-11-27
+**Ore system update**: A relatively complete Ore bonus system updated, with an dig out and collection animation system and ore light system added.(rendered as sphere for now).
+### 2025-12-01
+**Finally fix the Shadow problem**: the procession is so simple: making the shadow mode from `on` to `two-sided`, and add a dictionary to track the vertMap, to avoid light leakage, and an further reduce to the environmental light, an dark scary cave is all set!!!!!!!
+### 2025-12-02
+**A Try on setting up the UI for player**: an simple Ore Bonus count is added to the Player's screen.
