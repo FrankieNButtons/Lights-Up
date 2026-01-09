@@ -161,3 +161,11 @@ Players must balance their **torch placement**, **energy consumption**, and **gr
 **Finally fix the Shadow problem**: the procession is so simple: making the shadow mode from `on` to `two-sided`, and add a dictionary to track the vertMap, to avoid light leakage, and an further reduce to the environmental light, an dark scary cave is all set!!!!!!!
 ### 2025-12-02
 **A Try on setting up the UI for player**: an simple Ore Bonus count is added to the Player's screen.
+### 2025-12-06
+**Cave and Ore Generation Update + Optimization**: Added a single large branching cave generator with Marching Cubes batch carving to avoid per-step remesh. Updated ore generation to avoid sky-exposed top surfaces while biasing ore toward cave-adjacent voxels and increasing vein sizes near caves. The workflow now favors carving first, then ore placement for better cave-reveal behavior.
+### 2025-12-08
+**Mining Progression + Ore Rules + Cave Performance**: Added pickaxe tier system (speed/radius/ore permissions), ore-aware carve blocking, and dynamic wireframe/feedback with flashing red and floating “XX pick required to collect XX” text. Optimized cave generation by batching carve edits and remeshing once. Updated ore placement to avoid sky-exposed top surfaces, reduce floating ore via neighbor checks, and keep random scatter independent of caves unless explicitly enabled.
+### 2025-12-20
+**C\Codex Setup**: Set up Codex when transfer in Cairo Airport and accelerated implementation to finish the following tasks within 10 days, covering boundary walling, cave entrance spawning, dash controls, and ore placement cleanups.
+### 2025-12-30
+**Torch Flicker + Sparks vs Tutorial Behavior**: Added flickering torch lights with orange glow and spark particles; results differed from the engine behavior shown in the teacher’s tutorial after following the same steps, so custom code-based flicker and particles were implemented to match the intended feel, as the background of texture wasn't correctly removed.

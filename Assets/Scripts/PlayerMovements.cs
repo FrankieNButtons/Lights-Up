@@ -12,6 +12,10 @@ public class PlayerMovement : MonoBehaviour
     public float stickToGroundForce = 5f;
     public float coyoteTime = 0.12f;
     public float jumpBufferTime = 0.12f;
+    [Header("Dash")]
+    public float dashDuration = 0.35f;
+    public float dashSpeedMultiplier = 2f;
+    public float dashDoubleTapWindow = 0.25f;
 
     // Assignable Animator
     public Animator animator;
@@ -29,6 +33,8 @@ public class PlayerMovement : MonoBehaviour
     private float jumpBufferTimer;
     private bool grounded;
     private Vector3 groundNormal = Vector3.up;
+    private float dashTimer;
+    private float lastWPressTime;
 
     void Awake()
     {
@@ -44,6 +50,20 @@ public class PlayerMovement : MonoBehaviour
         float ix = Input.GetAxisRaw("Horizontal");
         float iz = Input.GetAxisRaw("Vertical");
         Vector3 inputDir = (transform.right * ix + transform.forward * iz).normalized;
+        bool wDown = Input.GetKeyDown(KeyCode.W);
+        bool wHeld = Input.GetKey(KeyCode.W);
+        bool shiftHeld = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+
+        if (wDown)
+        {
+            if (Time.time - lastWPressTime <= dashDoubleTapWindow)
+                dashTimer = dashDuration;
+            lastWPressTime = Time.time;
+        }
+        if (shiftHeld && wHeld)
+            dashTimer = dashDuration;
+        if (!wHeld)
+            dashTimer = 0f;
 
         // --- Jump Input Buffer ---
         if (Input.GetButtonDown("Jump"))
@@ -60,6 +80,7 @@ public class PlayerMovement : MonoBehaviour
             // Stop movement while mining
             isMoving = false;
             inputDir = Vector3.zero;
+            dashTimer = 0f;
         }
 
         // --- Animator Update ---
@@ -73,7 +94,9 @@ public class PlayerMovement : MonoBehaviour
         GroundCheck();
 
         // --- Horizontal motion ---
-        Vector3 wishVel = inputDir * moveSpeed;
+        bool isDashing = dashTimer > 0f;
+        float speed = moveSpeed * (isDashing ? dashSpeedMultiplier : 1f);
+        Vector3 wishVel = inputDir * speed;
         if (grounded) wishVel = Vector3.ProjectOnPlane(wishVel, groundNormal);
         float accel = grounded ? acceleration : acceleration * airControl;
         currentMove = Vector3.MoveTowards(currentMove, wishVel, accel * Time.deltaTime);
@@ -114,6 +137,14 @@ public class PlayerMovement : MonoBehaviour
         
         cc.Move(planarMotion);
         cc.Move(verticalMotion);
+
+        if (dashTimer > 0f && wHeld)
+            dashTimer = dashDuration;
+        else if (dashTimer > 0f)
+            dashTimer -= Time.deltaTime;
+
+        if (animator != null)
+            animator.speed = isDashing ? dashSpeedMultiplier : 1f;
     }
 
     void GroundCheck()

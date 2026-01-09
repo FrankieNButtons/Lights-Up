@@ -115,7 +115,7 @@ public class MarchingCubes : MonoBehaviour
         _mr = GetComponent<MeshRenderer>();
 
         // FIX 1: Force TwoSided shadows so the cave roof blocks sunlight
-        _mr.shadowCastingMode = ShadowCastingMode.TwoSided;
+        _mr.shadowCastingMode = ShadowCastingMode.On;
         _mr.receiveShadows = true;
 
         EnsureWireMat();
@@ -364,6 +364,19 @@ public class MarchingCubes : MonoBehaviour
         RemeshDirtyRegion(min, max);
     }
 
+    // Batch carve without remeshing each step. Caller should call RemeshRegion once.
+    public void CarveSphereBatch(Vector3 worldPos, float radius, float intensity, ref Vector3Int min, ref Vector3Int max)
+    {
+        if (_field == null) return;
+        EditSphere(worldPos, radius, Mathf.Abs(intensity), out var localMin, out var localMax);
+        ExpandBounds(ref min, ref max, localMin, localMax);
+    }
+
+    public void RemeshRegion(Vector3Int min, Vector3Int max)
+    {
+        RemeshDirtyRegion(min, max);
+    }
+
     private void EditSphere(Vector3 worldPos, float radius, float delta, out Vector3Int minV, out Vector3Int maxV)
     {
         Vector3 local = transform.InverseTransformPoint(worldPos);
@@ -394,6 +407,20 @@ public class MarchingCubes : MonoBehaviour
 
         minV = new Vector3Int(Mathf.Max(minX - 1, 0), Mathf.Max(minY - 1, 0), Mathf.Max(minZ - 1, 0));
         maxV = new Vector3Int(Mathf.Min(maxX + 1, width), Mathf.Min(maxY + 1, height), Mathf.Min(maxZ + 1, width));
+    }
+
+    private void ExpandBounds(ref Vector3Int min, ref Vector3Int max, Vector3Int localMin, Vector3Int localMax)
+    {
+        min = new Vector3Int(
+            Mathf.Min(min.x, localMin.x),
+            Mathf.Min(min.y, localMin.y),
+            Mathf.Min(min.z, localMin.z)
+        );
+        max = new Vector3Int(
+            Mathf.Max(max.x, localMax.x),
+            Mathf.Max(max.y, localMax.y),
+            Mathf.Max(max.z, localMax.z)
+        );
     }
 
     private void RemeshDirtyRegion(Vector3Int min, Vector3Int max)

@@ -10,7 +10,7 @@ public class OreBonusUI : MonoBehaviour
     {
         // auto-find if not assigned
         if (ores == null)
-            ores = FindObjectOfType<GenerateOres>();
+            ores = Object.FindAnyObjectByType<GenerateOres>();
     }
 
     void Update()

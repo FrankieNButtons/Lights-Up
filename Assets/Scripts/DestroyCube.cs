@@ -1,10 +1,31 @@
 using System.Collections.Generic;
 using UnityEngine;
 using System.Collections;
+using TMPro;
 
 [DisallowMultipleComponent]
 public class DestroyCube : MonoBehaviour
 {
+    public enum PickaxeTier
+    {
+        Wood,
+        Stone,
+        Iron,
+        Gold,
+        Diamond
+    }
+
+    [System.Serializable]
+    public class PickaxeConfig
+    {
+        public string name;
+        public PickaxeTier tier;
+        [Tooltip("Seconds per break.")]
+        public float breakSeconds = 1f;
+        public float radius = 2f;
+        public List<GenerateOres.OreType> canMine = new();
+    }
+
     [Header("Raycast")]
     public Camera cam;
     public LayerMask terrainMask;
@@ -22,6 +43,30 @@ public class DestroyCube : MonoBehaviour
     [Tooltip("Seconds between edits when holding the button.")]
     public float editInterval = 1.0f;
 
+    [Header("Pickaxe")]
+    public PickaxeTier currentPickaxe = PickaxeTier.Wood;
+    public List<PickaxeConfig> pickaxeConfigs = new List<PickaxeConfig>()
+    {
+        new PickaxeConfig { name = "Wood Pick", tier = PickaxeTier.Wood, breakSeconds = 5f, radius = 0.5f, canMine = new() { GenerateOres.OreType.Coal } },
+        new PickaxeConfig { name = "Stone Pick", tier = PickaxeTier.Stone, breakSeconds = 4f, radius = 1f, canMine = new() { GenerateOres.OreType.Coal, GenerateOres.OreType.Iron } },
+        new PickaxeConfig { name = "Iron Pick", tier = PickaxeTier.Iron, breakSeconds = 3f, radius = 3f, canMine = new() { GenerateOres.OreType.Coal, GenerateOres.OreType.Bronze, GenerateOres.OreType.Iron, GenerateOres.OreType.Gold, GenerateOres.OreType.Diamond } },
+        new PickaxeConfig { name = "Gold Pick", tier = PickaxeTier.Gold, breakSeconds = 2f, radius = 2f, canMine = new() { GenerateOres.OreType.Coal, GenerateOres.OreType.Iron } },
+        new PickaxeConfig { name = "Diamond Pick", tier = PickaxeTier.Diamond, breakSeconds = 1f, radius = 3.5f, canMine = new() { GenerateOres.OreType.Coal, GenerateOres.OreType.Bronze, GenerateOres.OreType.Iron, GenerateOres.OreType.Gold, GenerateOres.OreType.Diamond } }
+    };
+
+    [Header("Ore Integration")]
+    public GenerateOres oreSystem;
+    public bool blockIfOreTooHard = true;
+    public bool colorWireByOre = true;
+    public Color cannotMineFlashColor = Color.red;
+    public string cannotBreakText = "Unable to break";
+    public Color cannotBreakTextColor = Color.red;
+    public float cannotBreakTextDuration = 1.0f;
+    public float cannotBreakTextFloat = 0.8f;
+    public float cannotBreakTextSize = 0.35f;
+    public float cannotBreakTextCooldown = 0.35f;
+    public Vector3 cannotBreakTextOffset = new Vector3(0f, 0.5f, 0f);
+
     [Header("Debug")]
     public bool drawDebugRay = false;
     public Color wireColor = Color.white;
@@ -31,6 +76,9 @@ public class DestroyCube : MonoBehaviour
 
     MaterialPropertyBlock _mpb;
     Renderer _lastRenderer;
+    Color _runtimeWireColor;
+    PickaxeConfig _activePick;
+    float _lastCannotBreakTime = -999f;
 
     float _timer = 0f;
     bool _holdingCarve = false;
@@ -63,6 +111,19 @@ public class DestroyCube : MonoBehaviour
             int groundLayer = LayerMask.NameToLayer("Ground");
             terrainMask = groundLayer >= 0 ? 1 << groundLayer : ~0;
         }
+    }
+
+    void Awake()
+    {
+        EnsurePickaxeConfigs();
+        ApplyPickaxeConfig();
+        _runtimeWireColor = wireColor;
+    }
+
+    void OnValidate()
+    {
+        EnsurePickaxeConfigs();
+        ApplyPickaxeConfig();
     }
 
     void LateUpdate()
@@ -110,6 +171,8 @@ public class DestroyCube : MonoBehaviour
         _hasTarget = true;
         var mc = hit.collider.GetComponentInParent<MarchingCubes>();
         if (!mc) return;
+        if (oreSystem == null)
+            oreSystem = mc.GetComponentInChildren<GenerateOres>();
 
         // =========================
         // 🔒 REGION LOCK LOGIC
@@ -124,6 +187,12 @@ public class DestroyCube : MonoBehaviour
             _lockPoint = hit.point;
             _lockHit = hit;
             _lockMC = mc;
+
+            if (!CanCarveAt(_lockPoint, out var blockedOre))
+            {
+                StartCoroutine(FlashFailedCarve(_lockHit));
+                ShowCannotBreakText(_lockPoint, blockedOre);
+            }
         }
 
         if (_regionLocked)
@@ -163,7 +232,13 @@ public class DestroyCube : MonoBehaviour
                         _lockMC = newHit.collider.GetComponentInParent<MarchingCubes>();
                     }
 
-                    _lockMC?.CarveSphere(_lockPoint, radius, intensity);
+                    if (CanCarveAt(_lockPoint, out var blockedOre))
+                        _lockMC?.CarveSphere(_lockPoint, radius, intensity);
+                    else
+                    {
+                        StartCoroutine(FlashFailedCarve(_lockHit));
+                        ShowCannotBreakText(_lockPoint, blockedOre);
+                    }
                 }
             }
             else if (!_regionLocked)
@@ -260,6 +335,8 @@ public class DestroyCube : MonoBehaviour
                 });
             }
         }
+
+        UpdateWireColor(hit.point);
     }
 
     void OnRenderObject()
@@ -270,7 +347,8 @@ public class DestroyCube : MonoBehaviour
 
         GL.PushMatrix();
         GL.Begin(GL.LINES);
-        GL.Color(new Color(wireColor.r, wireColor.g, wireColor.b, 0.95f));
+        Color c = _runtimeWireColor;
+        GL.Color(new Color(c.r, c.g, c.b, 0.95f));
 
         foreach (var tri in _highlightTris)
         {
@@ -375,5 +453,186 @@ public class DestroyCube : MonoBehaviour
 
         _flashTris.Clear();
         _isFlashing = false;
+    }
+
+    IEnumerator FlashFailedCarve(RaycastHit hit)
+    {
+        _isFlashing = true;
+        _flashTris.Clear();
+
+        MeshCollider mc = hit.collider as MeshCollider;
+        if (!mc || mc.sharedMesh == null)
+        {
+            _isFlashing = false;
+            yield break;
+        }
+
+        Mesh mesh = mc.sharedMesh;
+        Vector3[] verts = mesh.vertices;
+        int[] tris = mesh.triangles;
+        Vector3 centerLocal = mc.transform.InverseTransformPoint(hit.point);
+        float worldToLocal = 1f / mc.transform.lossyScale.x;
+        float localRadius = radius * worldToLocal;
+        float r2 = localRadius * localRadius;
+
+        for (int i = 0; i < tris.Length; i += 3)
+        {
+            Vector3 a = verts[tris[i]];
+            Vector3 b = verts[tris[i + 1]];
+            Vector3 c = verts[tris[i + 2]];
+            if ((a - centerLocal).sqrMagnitude < r2 ||
+                (b - centerLocal).sqrMagnitude < r2 ||
+                (c - centerLocal).sqrMagnitude < r2)
+            {
+                _flashTris.Add(new Vector3[]
+                {
+                    mc.transform.TransformPoint(a),
+                    mc.transform.TransformPoint(b),
+                    mc.transform.TransformPoint(c)
+                });
+            }
+        }
+
+        for (int i = 0; i < 2; i++)
+        {
+            _flashColor = cannotMineFlashColor;
+            yield return new WaitForSeconds(0.15f);
+            _flashColor = new Color(0, 0, 0, 0);
+            yield return new WaitForSeconds(0.15f);
+        }
+
+        _flashTris.Clear();
+        _isFlashing = false;
+    }
+
+    private void ShowCannotBreakText(Vector3 worldPos, GenerateOres.OreType oreType)
+    {
+        if (Time.time - _lastCannotBreakTime < cannotBreakTextCooldown) return;
+        _lastCannotBreakTime = Time.time;
+
+        GameObject go = new GameObject("CannotBreakText");
+        go.transform.position = worldPos + cannotBreakTextOffset;
+        var tmp = go.AddComponent<TextMeshPro>();
+        tmp.text = BuildCannotBreakText(oreType);
+        tmp.color = cannotBreakTextColor;
+        tmp.alignment = TextAlignmentOptions.Center;
+        tmp.fontSize = 3f;
+        tmp.sortingOrder = 100;
+        tmp.textWrappingMode = TextWrappingModes.NoWrap;
+        go.transform.localScale = Vector3.one * cannotBreakTextSize;
+        StartCoroutine(FloatAndFadeText(go.transform, tmp));
+    }
+
+    private IEnumerator FloatAndFadeText(Transform t, TextMeshPro tmp)
+    {
+        if (tmp == null) yield break;
+        float timer = 0f;
+        Vector3 start = t.position;
+        Color c = tmp.color;
+
+        while (timer < cannotBreakTextDuration)
+        {
+            if (t == null || tmp == null) yield break;
+            timer += Time.deltaTime;
+            float t01 = Mathf.Clamp01(timer / cannotBreakTextDuration);
+            t.position = start + Vector3.up * (cannotBreakTextFloat * t01);
+            c.a = Mathf.Lerp(1f, 0f, t01);
+            tmp.color = c;
+            if (cam) t.rotation = Quaternion.LookRotation(t.position - cam.transform.position);
+            yield return null;
+        }
+
+        if (t) Destroy(t.gameObject);
+    }
+
+    private void EnsurePickaxeConfigs()
+    {
+        if (pickaxeConfigs == null || pickaxeConfigs.Count == 0)
+            pickaxeConfigs = new List<PickaxeConfig>();
+    }
+
+    private void ApplyPickaxeConfig()
+    {
+        _activePick = GetPickaxeConfig(currentPickaxe);
+        if (_activePick == null) return;
+        radius = _activePick.radius;
+        editInterval = _activePick.breakSeconds;
+    }
+
+    private PickaxeConfig GetPickaxeConfig(PickaxeTier tier)
+    {
+        if (pickaxeConfigs == null) return null;
+        for (int i = 0; i < pickaxeConfigs.Count; i++)
+        {
+            if (pickaxeConfigs[i] != null && pickaxeConfigs[i].tier == tier)
+                return pickaxeConfigs[i];
+        }
+        return null;
+    }
+
+    private bool CanMineOre(GenerateOres.OreType oreType)
+    {
+        if (_activePick == null) return false;
+        return _activePick.canMine != null && _activePick.canMine.Contains(oreType);
+    }
+
+    private bool CanCarveAt(Vector3 worldPos, out GenerateOres.OreType blockedOre)
+    {
+        blockedOre = GenerateOres.OreType.None;
+        if (!blockIfOreTooHard || oreSystem == null) return true;
+        if (oreSystem.TryGetOreInSphere(worldPos, radius, (t) => !CanMineOre(t), out blockedOre))
+            return false;
+        return true;
+    }
+
+    private void UpdateWireColor(Vector3 worldPos)
+    {
+        if (!colorWireByOre || oreSystem == null)
+        {
+            _runtimeWireColor = wireColor;
+            return;
+        }
+
+        if (oreSystem.TryGetHighestValueOreInSphere(worldPos, radius, out var ore) &&
+            oreSystem.TryGetOreColor(ore, out var color))
+        {
+            _runtimeWireColor = color;
+            return;
+        }
+
+        _runtimeWireColor = wireColor;
+    }
+
+    private string BuildCannotBreakText(GenerateOres.OreType oreType)
+    {
+        if (oreType == GenerateOres.OreType.None) return cannotBreakText;
+
+        PickaxeTier required = GetRequiredPickForOre(oreType);
+        string oreName = oreType.ToString();
+        string pickName = required.ToString();
+        return $"{pickName} pick required to collect {oreName}";
+    }
+
+    private PickaxeTier GetRequiredPickForOre(GenerateOres.OreType oreType)
+    {
+        switch (oreType)
+        {
+            case GenerateOres.OreType.Coal:
+                return PickaxeTier.Wood;
+            case GenerateOres.OreType.Iron:
+                return PickaxeTier.Stone;
+            case GenerateOres.OreType.Bronze:
+            case GenerateOres.OreType.Gold:
+            case GenerateOres.OreType.Diamond:
+                return PickaxeTier.Iron;
+            default:
+                return PickaxeTier.Wood;
+        }
+    }
+
+    public void SetPickaxeTier(PickaxeTier tier)
+    {
+        currentPickaxe = tier;
+        ApplyPickaxeConfig();
     }
 }
