@@ -117,7 +117,9 @@ public class PlaceTorch : MonoBehaviour
         var velocity = ps.velocityOverLifetime;
         velocity.enabled = true;
         velocity.space = ParticleSystemSimulationSpace.World;
+        velocity.x = new ParticleSystem.MinMaxCurve(0f, 0f);
         velocity.y = new ParticleSystem.MinMaxCurve(riseSpeed, riseSpeed + riseRandom);
+        velocity.z = new ParticleSystem.MinMaxCurve(0f, 0f);
 
         var limit = ps.limitVelocityOverLifetime;
         limit.enabled = true;

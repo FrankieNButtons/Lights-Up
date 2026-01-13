@@ -34,7 +34,7 @@ public class CaveEntranceSpawner : MonoBehaviour
 
     private void Start()
     {
-        TrySpawnImmediate();
+        SpawnAtEntrance();
     }
 
     private void HandleEntrances(System.Collections.Generic.IReadOnlyList<Vector3> entrances)
@@ -42,7 +42,7 @@ public class CaveEntranceSpawner : MonoBehaviour
         SpawnFromEntrances(entrances);
     }
 
-    private void TrySpawnImmediate()
+    public void SpawnAtEntrance()
     {
         if (caves == null) return;
         var entrances = caves.EntranceWorldPositions;

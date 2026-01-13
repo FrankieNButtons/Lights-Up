@@ -57,6 +57,9 @@ public class GenerateCaves : MonoBehaviour
     public void Generate()
     {
         if (!mc) return;
+        var collider = mc.GetMeshCollider();
+        if (collider == null || collider.sharedMesh == null)
+            mc.RebuildAll();
 
         carveCount = 0;
         _carveCenters.Clear();

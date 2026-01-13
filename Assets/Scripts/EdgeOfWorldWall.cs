@@ -17,7 +17,7 @@ public class EdgeOfWorldWall : MonoBehaviour
     [SerializeField] private Color stripeColorA = Color.black;
     [SerializeField] private Color stripeColorB = new Color(1f, 0.9f, 0.1f, 1f);
     [SerializeField, Range(2, 64)] private int stripesPerTexture = 2;
-    [SerializeField, Range(32, 512)] private int textureSize = 512;
+    [SerializeField, Range(32, 512)] private int textureSize = 1024;
     [SerializeField] private Vector2 uvTiling = new Vector2(2f, 1f);
     [SerializeField] private Vector2 scrollDirection = new Vector2(0.75f, 0.4f);
     [SerializeField] private float scrollSpeed = 0.2f;
