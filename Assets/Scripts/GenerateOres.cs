@@ -57,7 +57,7 @@ public class GenerateOres : MonoBehaviour
     // ------------------------------------------------------------------
     [Header("Global Settings")]
     [Tooltip("Target number of ore BLOCKS (not veins).")]
-    public int totalOreTarget = 300000; 
+    public int totalOreTarget = 50000; 
     [Tooltip("Visual offset randomness to make ores look un-grid-like.")]
     public float visualRandomness = 0.25f; 
 
@@ -71,12 +71,16 @@ public class GenerateOres : MonoBehaviour
     public Transform playerTransform;
     public Vector3 targetOffset = new Vector3(0, 0f, 0);
 
+    [Header("Audio")]
+    public AudioSource collectSource;
+    public AudioClip collectClip;
+
     [Header("Ore Configuration (Minecraft Style)")]
     public List<OreConfig> oreConfigs = new List<OreConfig>()
     {
         new OreConfig(){ name="Coal",    type=OreType.Coal,    color=Color.black,             bonus=1,  spawnWeight=40, maxSpawnHeight=120, minVeinSize=4, maxVeinSize=12, baseIntensity=0.3f },
         new OreConfig(){ name="Iron",    type=OreType.Iron,    color=Color.white,             bonus=4,  spawnWeight=20,  maxSpawnHeight=80,  minVeinSize=3, maxVeinSize=8,  baseIntensity=1.0f },
-        new OreConfig(){ name="Bronze",  type=OreType.Bronze,  color=Color.orange,            bonus=2,  spawnWeight=25,  maxSpawnHeight=90,  minVeinSize=3, maxVeinSize=8,  baseIntensity=1.2f },
+        new OreConfig(){ name="Bronze",  type=OreType.Bronze,  color=new Color(1f,0.5f,0f),   bonus=2,  spawnWeight=25,  maxSpawnHeight=90,  minVeinSize=3, maxVeinSize=8,  baseIntensity=1.2f },
         new OreConfig(){ name="Gold",    type=OreType.Gold,    color=Color.yellow,            bonus=8,  spawnWeight=10,  maxSpawnHeight=40,  minVeinSize=2, maxVeinSize=5,  baseIntensity=1.8f },
         new OreConfig(){ name="Diamond", type=OreType.Diamond, color=new Color(0.2f,0.9f,1f), bonus=15, spawnWeight=5,   maxSpawnHeight=15,  minVeinSize=1, maxVeinSize=4,  baseIntensity=2.5f }
     };
@@ -112,6 +116,12 @@ public class GenerateOres : MonoBehaviour
 
         if (playerTransform == null && Camera.main != null)
             playerTransform = Camera.main.transform;
+
+        if (collectSource == null)
+            collectSource = gameObject.AddComponent<AudioSource>();
+        collectSource.playOnAwake = false;
+        collectSource.spatialBlend = 0f;
+        collectSource.volume = 1f;
 
         BuildDict();
         AllocateGrid();
@@ -521,6 +531,8 @@ public class GenerateOres : MonoBehaviour
     // ------------------------------------------------------------------
     private void TriggerCollectionAnimation(Vector3Int gridPos, OreType type)
     {
+        PlayCollectAudio();
+
         GameObject visualGO;
         if (oreVisuals.TryGetValue(gridPos, out visualGO))
         {
@@ -532,6 +544,12 @@ public class GenerateOres : MonoBehaviour
         }
 
         if (visualGO != null) StartCoroutine(Routine_FlyToPlayer(visualGO));
+    }
+
+    private void PlayCollectAudio()
+    {
+        if (collectSource == null || collectClip == null) return;
+        collectSource.PlayOneShot(collectClip);
     }
 
     private IEnumerator Routine_FlyToPlayer(GameObject go)

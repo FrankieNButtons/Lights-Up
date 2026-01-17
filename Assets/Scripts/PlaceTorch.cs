@@ -35,6 +35,10 @@ public class PlaceTorch : MonoBehaviour
     public float riseSpeed = 0.6f;
     public float riseRandom = 0.3f;
 
+    [Header("Audio")]
+    public AudioSource torchSource;
+    public AudioClip torchClip;
+
     private Material _cachedFireMaterial;
 
     private void Update()
@@ -80,7 +84,24 @@ public class PlaceTorch : MonoBehaviour
 
             if (enableSparks)
                 BuildSparks(lightObj.transform);
+
+            PlayTorchAudio();
         }
+    }
+
+    private void Awake()
+    {
+        if (torchSource == null)
+            torchSource = gameObject.AddComponent<AudioSource>();
+        torchSource.playOnAwake = false;
+        torchSource.spatialBlend = 0f;
+        torchSource.volume = 1f;
+    }
+
+    private void PlayTorchAudio()
+    {
+        if (torchSource == null || torchClip == null) return;
+        torchSource.PlayOneShot(torchClip);
     }
 
     private void BuildSparks(Transform parent)

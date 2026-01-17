@@ -1,10 +1,14 @@
 using UnityEngine;
+using UnityEngine.Rendering;
 
 public class PauseMenuController : MonoBehaviour
 {
     public GameObject pauseRoot;
     public GameObject settingsPanel;
     public StartMenuController startMenu;
+    public GameObject pauseOverlay;
+    public GameObject[] hideWhenPaused;
+    public Volume pauseBlurVolume;
 
     private bool _paused;
 
@@ -49,6 +53,18 @@ public class PauseMenuController : MonoBehaviour
             pauseRoot.SetActive(paused);
         if (!paused && settingsPanel != null)
             settingsPanel.SetActive(false);
+        if (pauseOverlay != null)
+            pauseOverlay.SetActive(paused);
+        if (pauseBlurVolume != null)
+            pauseBlurVolume.weight = paused ? 1f : 0f;
+        if (hideWhenPaused != null)
+        {
+            for (int i = 0; i < hideWhenPaused.Length; i++)
+            {
+                if (hideWhenPaused[i] != null)
+                    hideWhenPaused[i].SetActive(!paused);
+            }
+        }
 
         Time.timeScale = paused ? 0f : 1f;
         Cursor.lockState = paused ? CursorLockMode.None : CursorLockMode.Locked;

@@ -71,6 +71,11 @@ public class DestroyCube : MonoBehaviour
     public bool drawDebugRay = false;
     public Color wireColor = Color.white;
 
+    [Header("Audio")]
+    public AudioSource miningSource;
+    public AudioClip miningClip;
+    public float miningInterval = 1f;
+
     static readonly int PID_BrushPosRadius = Shader.PropertyToID("_BrushPosRadius");
     static readonly int PID_BrushFalloff = Shader.PropertyToID("_BrushFalloff");
 
@@ -84,6 +89,7 @@ public class DestroyCube : MonoBehaviour
     bool _holdingCarve = false;
     bool _holdingFill = false;
     bool _hasTarget = false;
+    float _miningTimer = 0f;
 
     // --- Sticky region lock ---
     bool _regionLocked = false;
@@ -118,6 +124,12 @@ public class DestroyCube : MonoBehaviour
         EnsurePickaxeConfigs();
         ApplyPickaxeConfig();
         _runtimeWireColor = wireColor;
+
+        if (miningSource == null)
+            miningSource = gameObject.AddComponent<AudioSource>();
+        miningSource.playOnAwake = false;
+        miningSource.spatialBlend = 0f;
+        miningSource.volume = 1f;
     }
 
     void OnValidate()
@@ -284,6 +296,31 @@ public class DestroyCube : MonoBehaviour
         {
             _holdingFill = false;
             _timer = 0f;
+        }
+
+        UpdateMiningAudio(carvePressed);
+    }
+
+    private void UpdateMiningAudio(bool carvePressed)
+    {
+        if (miningClip == null || miningSource == null)
+        {
+            _miningTimer = 0f;
+            return;
+        }
+
+        bool shouldPlay = carvePressed && _hasTarget;
+        if (!shouldPlay)
+        {
+            _miningTimer = 0f;
+            return;
+        }
+
+        _miningTimer += Time.deltaTime;
+        if (_miningTimer >= miningInterval)
+        {
+            _miningTimer = 0f;
+            miningSource.PlayOneShot(miningClip);
         }
     }
 

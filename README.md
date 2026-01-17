@@ -15,7 +15,6 @@ Racing/Adventure
 #### Scene Construction
 - **Stones**: The Main terrain element of the game that made up the cave.
 - **Ore**: The Bonus terrain element to be destroyed and collected.
-- **Entrances**: Surface openings that allow entry/exit and act as checkpoints.
 - **Edge Walls**: Hazard boundary walls that define play area and prevent escape.
 
 #### Tools & Items
@@ -44,7 +43,7 @@ First Person
 ### Technical Design
 - **Engine**: Unity Engine 6  
 - **Language**: C# (for Unity)  
-- **Platform**: PC (Windows/macOS)  
+- **Platform**: PC (macOS/Windows(Support on ))  
 - **Rendering Pipeline**: Universal Render Pipeline (URP) for dynamic lighting and performance scalability  
 - **Lighting System**: Real-time lights (torches + ambient) with flicker and occlusion checks  
 - **Physics System**: Unity Physics 6 with collision and destructible terrain layers  
@@ -193,54 +192,52 @@ Players must balance their **torch placement**, **energy consumption**, and **gr
 ## Implementation Log (Codex Sessions)
 This section records the concrete implementation path, the pivots we took, and the problems that remain. It is intentionally detailed so we can retrace decisions later.
 
-### 12-30
+### 2025-12-30
 **Menu baseline + torch VFX stabilization**
 - Implemented the main menu overlay inside the gameplay scene to avoid a new scene split.
 - Added the initial menu layout (Play/Settings/Quit + title).
 - Fixed torch particle warning by forcing velocity over lifetime curves to consistent mode (x/y/z set explicitly).
-### 12-31
+### 2025-12-31
 **Menu preview puppet + camera stacking**
 - Kept the rotating map as the base camera (terrain-only culling) and overlaid a full-screen player-only camera (depth-only clear) for the floating miner preview.
 - Parent the miner to the preview camera with a fixed offset/rotation/scale so it stays in a consistent screen position.
 **Menu preview puppet + single camera**
 - Switched to a single menu camera that renders both terrain and player layers, with the miner parented to the menu camera so it appears as a floating preview without a split viewport.
 - Outcome: menu usable but preview strategy still undecided; VFX warning resolved.
-
-### 12-31
 **Preview iteration 1: split camera viewport**
 - Added a menu camera on the right side, targeting the player layer only.
 - Issue: right panel turned fully black in some runs because the background map camera didn’t consistently render behind it.
 - Attempted fixes: clear flags + depth ordering changes; inconsistent results across runs.
 - Decision: park split‑viewport approach and try a different rendering strategy.
 
-### 01-01
+### 2025-01-01
 **Preview iteration 2: RenderTexture + RawImage (abandoned)**
 - Built a RenderTexture preview and displayed it with a UI RawImage.
 - Result: black/white output and transparency failure in this project’s setup.
 - Decision: revert RawImage approach, return to camera‑only rendering.
 
-### 01-02
+### 2026-01-02
 **Preview iteration 3: “puppet” anchored to menu camera**
 - Parented the miner to the menu camera while the menu is open.
 - Set fixed local offset/rotation/scale to mimic a static preview model (Minecraft‑style).
 - Disabled the CharacterController during menu and restored transforms on Play.
 - Outcome: preview improved, but black background could still appear depending on camera stacking.
 
-### 01-03
+### 2026-01-03
 **Pause menu + Quit flow**
 - Added Esc pause menu with Continue / Settings / Upgrade / Quit Menu.
 - Time scale set to 0 while paused; cursor unlocked.
 - Wired main menu Quit to `Application.Quit()` (editor logs instead of quitting).
 - Outcome: menu interactions functional; Settings/Upgrade left as placeholders.
 
-### 01-04
+### 2026-01-04
 **“Lights Up” coverage system + UI**
 - Implemented surface sampling on the cave mesh to estimate lit coverage.
 - Included ambient light so baseline coverage is not 0%.
 - Added a UI text readout (“Lighted Up: xx.x%”) alongside Ore Bonus.
 - Trade‑off: sampling density vs runtime cost; configurable intervals and sample counts.
 
-### 01-05
+### 2026-01-05
 **Edge wall stripes + lighting warnings (partial)**
 - Added stripe width control to the edge wall shader texture pipeline.
 - Attempted diagonal stripe style, reverted to straight vertical bands when squares appeared.

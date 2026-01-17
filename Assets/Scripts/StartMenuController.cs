@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityEngine.Rendering;
 
 public class StartMenuController : MonoBehaviour
 {
@@ -6,6 +7,10 @@ public class StartMenuController : MonoBehaviour
     public GameObject menuRoot;
     public GameObject playingUI;
     public GameObject settingsPanel;
+    public GameObject upgradePanel;
+    public GameObject menuOverlay;
+    public GameObject[] hideWhenPanelOpen;
+    public Volume menuBlurVolume;
     public GameObject menuCamera;
     public GameObject menuPlayerCamera;
     public GameObject playerRoot;
@@ -21,6 +26,8 @@ public class StartMenuController : MonoBehaviour
     public Vector3 menuPuppetEuler = new Vector3(0f, 225f, 0f);
     public float menuPuppetScale = 0.3f;
     public bool useMenuCameraForPuppet = true;
+    public Animator menuPlayerAnimator;
+    public bool resetAnimatorOnMenu = true;
 
     [Header("Gameplay")]
     public MonoBehaviour[] gameplayBehaviours;
@@ -41,6 +48,7 @@ public class StartMenuController : MonoBehaviour
     {
         if (settingsPanel != null)
             settingsPanel.SetActive(!settingsPanel.activeSelf);
+        UpdatePanelState();
     }
 
     public void OnQuitToMenu()
@@ -59,7 +67,14 @@ public class StartMenuController : MonoBehaviour
 
     public void OnUpgrade()
     {
-        // Placeholder for future upgrade flow.
+        if (upgradePanel != null)
+            upgradePanel.SetActive(!upgradePanel.activeSelf);
+        UpdatePanelState();
+    }
+
+    public void OnTutorial()
+    {
+        // Placeholder for future tutorial flow.
     }
 
     void ShowMenu(bool show)
@@ -153,6 +168,9 @@ public class StartMenuController : MonoBehaviour
             }
         }
 
+        if (show && resetAnimatorOnMenu)
+            ResetMenuPlayerAnimator();
+
         if (gameplayBehaviours != null)
         {
             foreach (var behaviour in gameplayBehaviours)
@@ -164,9 +182,32 @@ public class StartMenuController : MonoBehaviour
 
         if (show && settingsPanel != null)
             settingsPanel.SetActive(false);
+        if (show && upgradePanel != null)
+            upgradePanel.SetActive(false);
+        UpdatePanelState();
 
         Cursor.lockState = show ? CursorLockMode.None : CursorLockMode.Locked;
         Cursor.visible = show;
+    }
+
+    void UpdatePanelState()
+    {
+        bool anyPanelOpen = (settingsPanel != null && settingsPanel.activeSelf) ||
+                            (upgradePanel != null && upgradePanel.activeSelf);
+
+        if (menuOverlay != null)
+            menuOverlay.SetActive(anyPanelOpen);
+        if (menuBlurVolume != null)
+            menuBlurVolume.weight = anyPanelOpen ? 1f : 0f;
+
+        if (hideWhenPanelOpen != null)
+        {
+            for (int i = 0; i < hideWhenPanelOpen.Length; i++)
+            {
+                if (hideWhenPanelOpen[i] != null)
+                    hideWhenPanelOpen[i].SetActive(!anyPanelOpen);
+            }
+        }
     }
 
     private Vector3 _savedPlayerPosition;
@@ -181,5 +222,14 @@ public class StartMenuController : MonoBehaviour
     {
         if (playerRoot != null)
             _cc = playerRoot.GetComponent<CharacterController>();
+        if (menuPlayerAnimator == null && playerRoot != null)
+            menuPlayerAnimator = playerRoot.GetComponentInChildren<Animator>(true);
+    }
+
+    private void ResetMenuPlayerAnimator()
+    {
+        if (menuPlayerAnimator == null) return;
+        menuPlayerAnimator.Rebind();
+        menuPlayerAnimator.Update(0f);
     }
 }

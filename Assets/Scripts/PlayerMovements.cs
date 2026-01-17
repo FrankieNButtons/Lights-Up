@@ -17,6 +17,18 @@ public class PlayerMovement : MonoBehaviour
     public float dashSpeedMultiplier = 2f;
     public float dashDoubleTapWindow = 0.25f;
 
+    [Header("Audio")]
+    public AudioSource footstepSource;
+    public AudioClip walkClip;
+    public float walkInterval = 0.5f;
+    public float runInterval = 0.25f;
+    public AudioSource caveAmbSource;
+    public AudioClip caveAmbClip;
+    public LayerMask caveOcclusionMask;
+    public float caveRayDistance = 200f;
+    public float caveCheckInterval = 0.5f;
+    public Vector2 caveAmbIntervalRange = new Vector2(12f, 22f);
+
     // Assignable Animator
     public Animator animator;
 
@@ -35,6 +47,10 @@ public class PlayerMovement : MonoBehaviour
     private Vector3 groundNormal = Vector3.up;
     private float dashTimer;
     private float lastWPressTime;
+    private float _footstepTimer;
+    private float _caveCheckTimer;
+    private float _nextCaveAmbTime;
+    private bool _isInCave;
 
     void Awake()
     {
@@ -42,6 +58,22 @@ public class PlayerMovement : MonoBehaviour
         // Set essential CharacterController properties
         cc.slopeLimit = Mathf.Clamp(maxGroundAngle, 30f, 80f);
         cc.stepOffset = 0.01f;
+
+        if (footstepSource == null)
+            footstepSource = gameObject.AddComponent<AudioSource>();
+        footstepSource.playOnAwake = false;
+        footstepSource.spatialBlend = 0f;
+        footstepSource.volume = 1f;
+
+        if (caveAmbSource == null)
+            caveAmbSource = gameObject.AddComponent<AudioSource>();
+        caveAmbSource.playOnAwake = false;
+        caveAmbSource.loop = false;
+        caveAmbSource.spatialBlend = 0f;
+        caveAmbSource.volume = 1f;
+
+        if (caveOcclusionMask.value == 0)
+            caveOcclusionMask = groundMask;
     }
 
     void Update()
@@ -145,6 +177,9 @@ public class PlayerMovement : MonoBehaviour
 
         if (animator != null)
             animator.speed = isDashing ? dashSpeedMultiplier : 1f;
+
+        UpdateFootsteps(isMoving, grounded, isDashing);
+        UpdateCaveAmbience();
     }
 
     void GroundCheck()
@@ -176,5 +211,72 @@ public class PlayerMovement : MonoBehaviour
             grounded = false;
             groundNormal = Vector3.up;
         }
+    }
+
+    private void UpdateFootsteps(bool isMoving, bool isGrounded, bool isRunning)
+    {
+        if (!isMoving || !isGrounded || walkClip == null)
+        {
+            _footstepTimer = 0f;
+            return;
+        }
+
+        float interval = isRunning ? runInterval : walkInterval;
+        _footstepTimer += Time.deltaTime;
+        if (_footstepTimer >= interval)
+        {
+            _footstepTimer = 0f;
+            if (footstepSource != null)
+                footstepSource.PlayOneShot(walkClip);
+        }
+    }
+
+    private void UpdateCaveAmbience()
+    {
+        _caveCheckTimer -= Time.deltaTime;
+        if (_caveCheckTimer <= 0f)
+        {
+            _caveCheckTimer = caveCheckInterval;
+            bool inCaveNow = Physics.Raycast(
+                transform.position + Vector3.up * 0.1f,
+                Vector3.up,
+                out _,
+                caveRayDistance,
+                caveOcclusionMask,
+                QueryTriggerInteraction.Ignore
+            );
+
+            if (inCaveNow && !_isInCave)
+            {
+                PlayCaveAmbience();
+                ScheduleNextCaveAmbience();
+            }
+            else if (!inCaveNow)
+            {
+                _nextCaveAmbTime = 0f;
+            }
+
+            _isInCave = inCaveNow;
+        }
+
+        if (_isInCave && caveAmbClip != null && Time.time >= _nextCaveAmbTime)
+        {
+            PlayCaveAmbience();
+            ScheduleNextCaveAmbience();
+        }
+    }
+
+    private void PlayCaveAmbience()
+    {
+        if (caveAmbSource == null || caveAmbClip == null) return;
+        if (caveAmbSource.isPlaying) return;
+        caveAmbSource.PlayOneShot(caveAmbClip);
+    }
+
+    private void ScheduleNextCaveAmbience()
+    {
+        float min = Mathf.Max(0.1f, caveAmbIntervalRange.x);
+        float max = Mathf.Max(min, caveAmbIntervalRange.y);
+        _nextCaveAmbTime = Time.time + Random.Range(min, max);
     }
 }
