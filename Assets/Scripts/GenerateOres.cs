@@ -51,6 +51,7 @@ public class GenerateOres : MonoBehaviour
 
     // The total collected score
     private int totalBonus = 0;
+    private int[] collectedCounts;
 
     // ------------------------------------------------------------------
     // Inspector
@@ -100,6 +101,8 @@ public class GenerateOres : MonoBehaviour
     [Header("Rendering")]
     public Mesh oreMesh;
     public bool disableRender = false;
+    [Tooltip("Scale multiplier for ore visuals (50 = 50x bigger).")]
+    public float oreVisualScaleMultiplier = 50f;
 
     // ------------------------------------------------------------------
     // Initialization
@@ -125,6 +128,7 @@ public class GenerateOres : MonoBehaviour
 
         BuildDict();
         AllocateGrid();
+        InitCollectedCounts();
 
         oreRoot = new GameObject("OreVisuals").transform;
         oreRoot.SetParent(transform, false);
@@ -412,7 +416,7 @@ public class GenerateOres : MonoBehaviour
 
         // 4. Random Scale
         float scaleVar = Random.Range(0.7f, 0.95f);
-        go.transform.localScale = Vector3.one * (mc.Resolution * scaleVar);
+        go.transform.localScale = Vector3.one * (mc.Resolution * scaleVar * oreVisualScaleMultiplier);
 
         // Reset Random to time-based for other things
         Random.InitState((int)System.DateTime.Now.Ticks); 
@@ -477,6 +481,7 @@ public class GenerateOres : MonoBehaviour
                 oreGrid[x,y,z] = OreType.None;
                 int bonus = configDict.ContainsKey(t) ? configDict[t].bonus : 1;
                 totalBonus += bonus;
+                IncrementCollectedCount(t);
                 TriggerCollectionAnimation(new Vector3Int(x,y,z), t);
             }
         }
@@ -616,6 +621,45 @@ public class GenerateOres : MonoBehaviour
     public int getTotalBonus()
     {
         return totalBonus;
+    }
+
+    public int GetCollectedCount(OreType type)
+    {
+        if (collectedCounts == null)
+            InitCollectedCounts();
+
+        int index = (int)type;
+        if (index <= 0 || index >= collectedCounts.Length)
+            return 0;
+
+        return collectedCounts[index];
+    }
+
+    public void ResetCollectedCounts()
+    {
+        InitCollectedCounts();
+    }
+
+    private void InitCollectedCounts()
+    {
+        int count = System.Enum.GetValues(typeof(OreType)).Length;
+        if (collectedCounts == null || collectedCounts.Length != count)
+            collectedCounts = new int[count];
+
+        for (int i = 0; i < collectedCounts.Length; i++)
+            collectedCounts[i] = 0;
+    }
+
+    private void IncrementCollectedCount(OreType type)
+    {
+        if (collectedCounts == null)
+            InitCollectedCounts();
+
+        int index = (int)type;
+        if (index <= 0 || index >= collectedCounts.Length)
+            return;
+
+        collectedCounts[index] += 1;
     }
 
     // ------------------------------------------------------------------

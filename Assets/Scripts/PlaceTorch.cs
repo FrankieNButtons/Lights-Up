@@ -1,10 +1,17 @@
+using TMPro;
 using UnityEngine;
+using UnityEngine.UI;
 
 public class PlaceTorch : MonoBehaviour
 {
     [Header("References")]
     [Tooltip("Camera used to cast the ray (usually the player camera)")]
     public Camera playerCamera;
+    public RoundManager roundManager;
+    public StartMenuController startMenu;
+    public Canvas playingCanvas;
+    public TMP_FontAsset fallbackFont;
+    public bool blockWhenOutOfTorches = true;
 
     [Header("Settings")]
     [Tooltip("Max distance for placing a torch")]
@@ -39,7 +46,21 @@ public class PlaceTorch : MonoBehaviour
     public AudioSource torchSource;
     public AudioClip torchClip;
 
+    [Header("Torch Inventory")]
+    public int startingTorches = 100;
+    public int torchBuyCost = 1;
+    public int torchSellValue = 1;
+    public float uiUpdateInterval = 0.25f;
+
     private Material _cachedFireMaterial;
+    private int _torchCount;
+    private bool _torchInitialized;
+    private float _uiTimer;
+    private TextMeshProUGUI _torchText;
+    private TextMeshProUGUI _upgradeTorchText;
+    private Button _buyTorchButton;
+    private Button _sellTorchButton;
+    private GameObject _upgradeTorchRoot;
 
     private void Update()
     {
@@ -48,6 +69,9 @@ public class PlaceTorch : MonoBehaviour
         {
             TryPlaceTorch();
         }
+
+        ResolveReferences();
+        UpdateTorchUI();
     }
 
     private void TryPlaceTorch()
@@ -57,11 +81,22 @@ public class PlaceTorch : MonoBehaviour
             return;
         }
 
+        if (roundManager == null)
+            roundManager = Object.FindAnyObjectByType<RoundManager>();
+
+        if (blockWhenOutOfTorches && _torchCount <= 0)
+            return;
+        // if (blockWhenOutOfTorches && roundManager != null && !roundManager.TryConsumeTorch())
+        //     return;
+
         Ray ray = new Ray(playerCamera.transform.position, playerCamera.transform.forward);
         RaycastHit hit;
 
         if (Physics.Raycast(ray, out hit, maxPlaceDistance))
         {
+            if (blockWhenOutOfTorches && !TryConsumeTorch())
+                return;
+
             Vector3 spawnPos = hit.point + hit.normal * surfaceOffset;
 
             GameObject lightObj = new GameObject("TorchLight");
@@ -96,12 +131,219 @@ public class PlaceTorch : MonoBehaviour
         torchSource.playOnAwake = false;
         torchSource.spatialBlend = 0f;
         torchSource.volume = 1f;
+
+        if (!_torchInitialized)
+        {
+            _torchCount = startingTorches;
+            _torchInitialized = true;
+        }
+    }
+
+    private void Start()
+    {
+        ResolveReferences();
+        EnsureTorchHud();
+        EnsureUpgradeTorchUI();
+        UpdateTorchUI(true);
     }
 
     private void PlayTorchAudio()
     {
         if (torchSource == null || torchClip == null) return;
         torchSource.PlayOneShot(torchClip);
+    }
+
+    private void ResolveReferences()
+    {
+        if (roundManager == null)
+            roundManager = Object.FindAnyObjectByType<RoundManager>();
+        if (startMenu == null)
+            startMenu = Object.FindAnyObjectByType<StartMenuController>();
+        if (playingCanvas == null)
+        {
+            var playingUi = GameObject.Find("PlayingUI");
+            if (playingUi != null)
+                playingCanvas = playingUi.GetComponent<Canvas>();
+        }
+    }
+
+    private void EnsureTorchHud()
+    {
+        if (_torchText != null || playingCanvas == null)
+            return;
+
+        var torchGo = new GameObject("TorchCounter");
+        torchGo.transform.SetParent(playingCanvas.transform, false);
+        var torchRect = torchGo.AddComponent<RectTransform>();
+        torchRect.anchorMin = new Vector2(1f, 0f);
+        torchRect.anchorMax = new Vector2(1f, 0f);
+        torchRect.pivot = new Vector2(1f, 0f);
+        torchRect.anchoredPosition = new Vector2(-20f, 20f);
+        torchRect.sizeDelta = new Vector2(220f, 36f);
+
+        _torchText = torchGo.AddComponent<TextMeshProUGUI>();
+        _torchText.font = ResolveFont();
+        _torchText.fontSize = 24;
+        _torchText.alignment = TextAlignmentOptions.Right;
+        _torchText.color = Color.white;
+        _torchText.raycastTarget = false;
+        _torchText.enableWordWrapping = false;
+    }
+
+    private void EnsureUpgradeTorchUI()
+    {
+        if (startMenu == null || startMenu.upgradePanel == null)
+            return;
+        if (_upgradeTorchRoot != null)
+            return;
+
+        var rootGo = new GameObject("UpgradeTorchPanel");
+        rootGo.transform.SetParent(startMenu.upgradePanel.transform, false);
+        _upgradeTorchRoot = rootGo;
+
+        var rootRect = rootGo.AddComponent<RectTransform>();
+        rootRect.anchorMin = new Vector2(0.5f, 0.5f);
+        rootRect.anchorMax = new Vector2(0.5f, 0.5f);
+        rootRect.pivot = new Vector2(0.5f, 0.5f);
+        rootRect.anchoredPosition = new Vector2(0f, -40f);
+        rootRect.sizeDelta = new Vector2(420f, 180f);
+
+        var bg = rootGo.AddComponent<Image>();
+        bg.color = new Color(0.08f, 0.08f, 0.08f, 0.6f);
+
+        var title = CreateText(rootGo.transform, "TorchTitle", 26, TextAlignmentOptions.TopLeft);
+        title.text = "Torches";
+        var titleRect = title.rectTransform;
+        titleRect.anchorMin = new Vector2(0f, 1f);
+        titleRect.anchorMax = new Vector2(1f, 1f);
+        titleRect.pivot = new Vector2(0f, 1f);
+        titleRect.anchoredPosition = new Vector2(16f, -12f);
+        titleRect.sizeDelta = new Vector2(-32f, 32f);
+
+        _upgradeTorchText = CreateText(rootGo.transform, "TorchCountText", 22, TextAlignmentOptions.Left);
+        var countRect = _upgradeTorchText.rectTransform;
+        countRect.anchorMin = new Vector2(0f, 1f);
+        countRect.anchorMax = new Vector2(1f, 1f);
+        countRect.pivot = new Vector2(0f, 1f);
+        countRect.anchoredPosition = new Vector2(16f, -52f);
+        countRect.sizeDelta = new Vector2(-32f, 28f);
+
+        _buyTorchButton = CreateUpgradeButton(rootGo.transform, "BuyTorchButton", $"Buy +1 ({torchBuyCost} Credit)", new Vector2(16f, 20f));
+        _buyTorchButton.onClick.AddListener(BuyTorch);
+
+        _sellTorchButton = CreateUpgradeButton(rootGo.transform, "SellTorchButton", $"Sell -1 (+{torchSellValue} Credit)", new Vector2(216f, 20f));
+        _sellTorchButton.onClick.AddListener(SellTorch);
+    }
+
+    private Button CreateUpgradeButton(Transform parent, string name, string label, Vector2 anchoredPosition)
+    {
+        var btnGo = new GameObject(name);
+        btnGo.transform.SetParent(parent, false);
+        var rect = btnGo.AddComponent<RectTransform>();
+        rect.anchorMin = new Vector2(0f, 0f);
+        rect.anchorMax = new Vector2(0f, 0f);
+        rect.pivot = new Vector2(0f, 0f);
+        rect.anchoredPosition = anchoredPosition;
+        rect.sizeDelta = new Vector2(188f, 44f);
+
+        var img = btnGo.AddComponent<Image>();
+        img.color = new Color(0.1f, 0.1f, 0.1f, 0.75f);
+
+        var button = btnGo.AddComponent<Button>();
+        button.targetGraphic = img;
+
+        var text = CreateText(btnGo.transform, "Label", 18, TextAlignmentOptions.Center);
+        text.text = label;
+        text.color = Color.white;
+        text.enableWordWrapping = true;
+        var textRect = text.rectTransform;
+        textRect.anchorMin = Vector2.zero;
+        textRect.anchorMax = Vector2.one;
+        textRect.offsetMin = Vector2.zero;
+        textRect.offsetMax = Vector2.zero;
+
+        return button;
+    }
+
+    private TextMeshProUGUI CreateText(Transform parent, string name, int fontSize, TextAlignmentOptions alignment)
+    {
+        var textGo = new GameObject(name);
+        textGo.transform.SetParent(parent, false);
+        var text = textGo.AddComponent<TextMeshProUGUI>();
+        text.text = string.Empty;
+        text.fontSize = fontSize;
+        text.alignment = alignment;
+        text.color = Color.white;
+        text.raycastTarget = false;
+        text.enableWordWrapping = false;
+        text.font = ResolveFont();
+        return text;
+    }
+
+    private TMP_FontAsset ResolveFont()
+    {
+        if (fallbackFont != null)
+            return fallbackFont;
+
+        var tmp = Object.FindAnyObjectByType<TextMeshProUGUI>();
+        return tmp != null ? tmp.font : null;
+    }
+
+    private void UpdateTorchUI(bool force = false)
+    {
+        _uiTimer -= Time.unscaledDeltaTime;
+        if (!force && _uiTimer > 0f)
+            return;
+
+        _uiTimer = uiUpdateInterval;
+
+        EnsureTorchHud();
+        EnsureUpgradeTorchUI();
+
+        if (_torchText != null)
+            _torchText.text = $"Torch: {_torchCount}";
+
+        if (_upgradeTorchText != null)
+            _upgradeTorchText.text = $"Torches: {_torchCount}";
+
+        int credits = roundManager != null ? roundManager.TotalCredits : 0;
+        if (_buyTorchButton != null)
+            _buyTorchButton.interactable = credits >= torchBuyCost;
+        if (_sellTorchButton != null)
+            _sellTorchButton.interactable = _torchCount > 0;
+    }
+
+    private bool TryConsumeTorch()
+    {
+        if (_torchCount <= 0)
+            return false;
+
+        _torchCount -= 1;
+        UpdateTorchUI(true);
+        return true;
+    }
+
+    public void BuyTorch()
+    {
+        if (roundManager == null)
+            return;
+
+        if (!roundManager.TrySpendCredits(torchBuyCost))
+            return;
+
+        _torchCount += 1;
+        UpdateTorchUI(true);
+    }
+
+    public void SellTorch()
+    {
+        if (_torchCount <= 0)
+            return;
+
+        _torchCount -= 1;
+        if (roundManager != null)
+            roundManager.AddCredits(torchSellValue);
+        UpdateTorchUI(true);
     }
 
     private void BuildSparks(Transform parent)

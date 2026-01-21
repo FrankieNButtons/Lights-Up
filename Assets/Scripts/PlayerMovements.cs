@@ -32,6 +32,11 @@ public class PlayerMovement : MonoBehaviour
     // Assignable Animator
     public Animator animator;
 
+    public bool IsMoving { get; private set; }
+    public bool IsMining { get; private set; }
+    public bool IsGrounded => grounded;
+    public bool IsAirborne => !grounded;
+
     // Grounding properties
     public LayerMask groundMask;
     public float groundProbeRadius = 1.0f;
@@ -114,6 +119,9 @@ public class PlayerMovement : MonoBehaviour
             inputDir = Vector3.zero;
             dashTimer = 0f;
         }
+
+        IsMining = isMining;
+        IsMoving = isMoving;
 
         // --- Animator Update ---
         if (animator != null)
