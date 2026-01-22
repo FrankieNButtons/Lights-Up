@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -61,6 +62,8 @@ public class PlaceTorch : MonoBehaviour
     private Button _buyTorchButton;
     private Button _sellTorchButton;
     private GameObject _upgradeTorchRoot;
+    private readonly List<GameObject> _placedTorchesThisRound = new List<GameObject>();
+    private int _torchesPlacedThisRound;
 
     private void Update()
     {
@@ -121,11 +124,13 @@ public class PlaceTorch : MonoBehaviour
                 BuildSparks(lightObj.transform);
 
             PlayTorchAudio();
+            RegisterPlacedTorch(lightObj);
         }
     }
 
     private void Awake()
     {
+        GameProgress.Load();
         if (torchSource == null)
             torchSource = gameObject.AddComponent<AudioSource>();
         torchSource.playOnAwake = false;
@@ -134,7 +139,7 @@ public class PlaceTorch : MonoBehaviour
 
         if (!_torchInitialized)
         {
-            _torchCount = startingTorches;
+            _torchCount = GameProgress.Torches;
             _torchInitialized = true;
         }
     }
@@ -319,8 +324,51 @@ public class PlaceTorch : MonoBehaviour
             return false;
 
         _torchCount -= 1;
+        GameProgress.SetTorches(_torchCount);
         UpdateTorchUI(true);
         return true;
+    }
+
+    public void NotifyRoundStarted()
+    {
+        _torchesPlacedThisRound = 0;
+        _placedTorchesThisRound.Clear();
+    }
+
+    public void RefundTorchesForFailedRound()
+    {
+        if (_torchesPlacedThisRound <= 0)
+            return;
+
+        _torchCount += _torchesPlacedThisRound;
+        _torchesPlacedThisRound = 0;
+        GameProgress.SetTorches(_torchCount);
+
+        for (int i = 0; i < _placedTorchesThisRound.Count; i++)
+        {
+            if (_placedTorchesThisRound[i] != null)
+                Destroy(_placedTorchesThisRound[i]);
+        }
+        _placedTorchesThisRound.Clear();
+        UpdateTorchUI(true);
+    }
+
+    public void ResetTorches()
+    {
+        _torchCount = startingTorches;
+        _torchesPlacedThisRound = 0;
+        _placedTorchesThisRound.Clear();
+        GameProgress.SetTorches(_torchCount);
+        UpdateTorchUI(true);
+    }
+
+    private void RegisterPlacedTorch(GameObject torchObject)
+    {
+        if (torchObject == null)
+            return;
+
+        _placedTorchesThisRound.Add(torchObject);
+        _torchesPlacedThisRound += 1;
     }
 
     public void BuyTorch()
@@ -332,6 +380,7 @@ public class PlaceTorch : MonoBehaviour
             return;
 
         _torchCount += 1;
+        GameProgress.SetTorches(_torchCount);
         UpdateTorchUI(true);
     }
 
@@ -341,6 +390,7 @@ public class PlaceTorch : MonoBehaviour
             return;
 
         _torchCount -= 1;
+        GameProgress.SetTorches(_torchCount);
         if (roundManager != null)
             roundManager.AddCredits(torchSellValue);
         UpdateTorchUI(true);

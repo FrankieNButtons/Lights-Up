@@ -48,7 +48,9 @@ First Person
 - **Lighting System**: Real-time lights (torches + ambient) with flicker and occlusion checks  
 - **Physics System**: Unity Physics 6 with collision and destructible terrain layers  
 - **Audio**: 3D spatial sound with reverb zones for realistic cave acoustics  
-- **Save System**: Persistent player upgrades and progress between attempts (ScriptableObject + JSON)  
+- **Save System**: Persistent player upgrades and progress between attempts.  
+  - Current: PlayerPrefs (credits, torches, pickaxe ownership/current, energy drinks) + daily profit/reset.  
+  - <!-- Planned: ScriptableObject + JSON -->
 
 ---
 
@@ -72,6 +74,19 @@ First Person
 - Energy is a player's property that can be upgraded before an attempt.
 - The energy will recover between 2 attempts.
 - Sprint/dash consumes extra energy.
+
+#### Current Mechanism (Implemented, 2026-01-20)
+- **Round flow**: a round ends when endurance reaches 0 or the player quits; safe return is detected by sky exposure (upward raycast).
+- **Endurance**: base 500 each round. Drain per second: Stand 1, Walk 2, Jump 3, Dig 4. Unlit areas double the drain.
+- **Lighting**: Light Up Rate is computed from cave surface sampling; ambient light is included as baseline.
+- **Ore spawn**: weighted by type and depth, avoids sky-exposed blocks, and prefers solid neighbors; bonus values follow the current ore table.
+- **Credits**: Credit Earned = OreBonus * (LightUpRate + EnduranceConsumeRate) / 2. Safe return = x1, unsafe return = x0.5.
+- **Torches**: global inventory, start 100, buy/sell 1 credit, refund torches placed in a round if return is unsafe, reset to 100 on a new day.
+- **Energy Drink**: +50 endurance for the next round, stackable, 25 credits each.
+- **Pickaxe**: tiers with costs (Stone 99, Iron 199, Gold 499, Diamond 999). Owned picks can be switched with Prev/Next. Resets to wood on a new day or reset.
+- **Super Miner Intuition**: mining wireframe color indicates ore within pick reach, even if you cannot mine it yet.
+- **Persistence**: credits, torches, pickaxe ownership/current, and pending drinks persist across sessions; credits gain 2% profit on a new day.
+- **Pause / Quit**: quit from pause triggers unsafe end-of-round and shows the mission report.
 
 ---
 
@@ -133,6 +148,13 @@ First Person
   - Frost and heartbeat effects when energy is low
   - Soft sound cues for nearby ore or danger
   - On‑screen prompts when pickaxe tier is too low
+
+#### Current HUD (2026-01-20)
+- Endurance bar bottom-left with numeric value.
+- Light Up bar above endurance, showing coverage percent.
+- Torch counter bottom-right ("Torch: X").
+- Ore leaderboard panel on the left with Ore Bonus and per-ore counts.
+- Mission Report overlay on round end with credit count-up.
 
 ---
 
@@ -244,10 +266,96 @@ This section records the concrete implementation path, the pivots we took, and t
 - Observed Unity shadow atlas warnings from too many torch lights casting shadows.
 - Decision pending: disable torch shadows vs reduce shadow resolution vs increase atlas size.
 
+### 2026-01-06
+**Round flow + endurance + summary panel**
+- Added endurance drain (stand/walk/jump/dig) and round end when it reaches 0.
+- Added "Return Safe" check via sky raycast; unsafe return halves credits.
+- Built Mission Report summary with formula and credit count-up animation.
+- Issue noted: early-quit report overlapped the start menu (fixed later).
+
+### 2026-01-07
+**Start menu UI + leaderboard**
+- Added Ore Bonus leaderboard panel with per-ore counts on the gameplay HUD.
+- Wired summary "Finish Today's Work" flow back to the start menu.
+- Back button text issue: "<" glyph not visible in TMP; switched to "Back" only.
+- Layering trial: forced panels to front via `SetAsLastSibling` to fix text draw order.
+
+### 2026-01-08
+**Status HUD + darkness penalty**
+- Replaced legacy text indicators with endurance/light bars and icon HUD.
+- Added unlit endurance multiplier (darkness doubles drain).
+- Issue found: bar fill width did not change (root cause fixed on 01-10).
+
+### 2026-01-09
+**Pause menu + unsafe quit warning**
+- Added pause settings full-screen panel and quit warning dialog (Cancel/Sure).
+- Quit from pause triggers unsafe end-of-round report.
+- Settings in pause hide the main pause menu content.
+
+### 2026-01-10
+**UI bar fill fix (endurance/light bars)**
+- Root cause: `Image.Type.Filled` ignores `fillAmount` when Source Image is null.
+- Fix: added `GetWhiteSprite()` to create a tiny white sprite and assigned it to both background and fill images.
+- Result: fillAmount now shrinks the colored bar to reveal the grey base; tinting works as expected.
+
+### 2026-01-11
+**Torch inventory migration**
+- Moved torch counts and buy/sell logic into `PlaceTorch` (global, persistent).
+- Added torch refund for unsafe rounds by tracking torches placed this round.
+- Removed torch counters from round-scoped UI.
+
+### 2026-01-12
+**Energy drink + pickaxe upgrades**
+- Added Energy Drink upgrade (stackable +50 endurance next round).
+- Added pickaxe tiers with buy + Prev/Next switch among owned picks.
+- Stored pickaxe ownership and current tier in persistent progress.
+
+### 2026-01-13
+**Settings + tutorial groundwork**
+- Added master volume slider, body visibility toggle, torch flicker toggle.
+- Added tutorial panel and back button fixes; later converted to scrollable sections.
+- Puppet hides when Settings/Upgrade/Tutorial panels are open.
+
+### 2026-01-14
+**Persistence + daily rules**
+- Added `GameProgress` to persist credits, torches, pickaxes, and energy drinks.
+- Implemented daily profit (2%) and daily reset for torches and pickaxe to wood.
+- Added reset button to clear progress and re-apply defaults.
+- Fixed Mission Report so it stays on gameplay view instead of overlapping the menu.
+
+### 2026-01-15
+**Polish + build reliability**
+- Mission Report now hides the ore leaderboard and forces the miner to idle.
+- Tutorial updated with ore spawn rules and darkness endurance penalty.
+- Ensured edge walls spawn in builds by auto-attaching `EdgeOfWorldWall` at runtime.
+
+### 2026-01-16
+**Tutorial scroll mask fix + back button issue (partial)**
+- Issue: the ScrollRect viewport used a Mask with a fully transparent Image, so the Mask alpha clipped all content.
+- Fix: set the viewport Image to Color.white and keep `mask.showMaskGraphic = false` so it masks without drawing a visible box.
+- Back button: changing "< Back" to "Back" and forcing mesh update did not restore visibility; likely the TMP child RectTransform is collapsed.
+- Next trial (pending): force the TMP RectTransform to stretch to its parent (anchor min/max 0..1, offsets zero).
+
+### 2026-01-17
+**Striped warning edge wall (effort log)**
+- Removing special symbols: kept runtime asset names ASCII (`EdgeWall_RuntimeMat`, `EdgeWall_Stripes`) to avoid build stripping quirks.
+- Matching render pipeline: tried URP/Unlit, Unlit/Texture, and Standard shader fallbacks via `Shader.Find`.
+- Create runtime material in scripts: generated a procedural stripe texture, assigned it to `_BaseMap` / `_MainTex`, and scrolled UVs.
+- Style trials: diagonal stripes produced square artifacts, reverted to straight warning bands.
+- Outcome: black-yellow stripes still inconsistent in build; kept runtime auto-attach for walls but appearance needs further work.
+
+### 2026-01-20
+**Invite-friends test update (ready for full build)**
+- Raised default endurance to 500 and documented the updated rule in the tutorial.
+- Stone pickaxe can now mine bronze; pickaxe prices rebalanced (99/199/499/999).
+- Added "Super Miner Intuition" tutorial note about wireframe color revealing nearby ore reach (even if not minable yet).
+- Status: ready to build the full game.
+
 ### Persistent issues / open items
 - **Preview black background**: still appears in some runs; likely camera stacking/culling order. Next step: dedicated menu scene or standardized camera stack.
 - **JobTempAlloc warning**: unresolved without callstack from `-diag-job-temp-memory-leak-validation`.
 - **Edge wall stripe refresh**: width changes can require forced rebuild if texture caching persists.
+- **Back button text**: still missing in some panels; likely TMP child RectTransform collapsed and needs anchor stretch.
 
 ---
 

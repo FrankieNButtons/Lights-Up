@@ -1,36 +1,32 @@
 using UnityEngine;
 
 /// <summary>
-/// Builds a looping hazard wall around the MarchingCubes bounds.
-/// Apply this to the MarchingCubes object.
+/// Builds a barrier around the MarchingCubes.
+/// SAFE MODE: If shader is missing in build, wall becomes invisible (Physics only).
 /// </summary>
 [ExecuteAlways]
 [RequireComponent(typeof(MarchingCubes))]
 public class EdgeOfWorldWall : MonoBehaviour
 {
-    [Header("Wall Size")]
+    [Header("Wall Dimensions")]
     [SerializeField] private float wallOffset = 0.5f;
-    [SerializeField] private float wallHeightPadding = 2f;
+    [SerializeField] private float wallHeightPadding = 10f; // Made taller to be safe
     [SerializeField] private float cornerOverlap = 1f;
 
-    [Header("Stripes")]
-    [SerializeField] private Color stripeColorA = Color.black;
-    [SerializeField] private Color stripeColorB = new Color(1f, 0.9f, 0.1f, 1f);
-    [SerializeField, Range(2, 64)] private int stripesPerTexture = 2;
-    [SerializeField, Range(32, 512)] private int textureSize = 1024;
-    [SerializeField] private Vector2 uvTiling = new Vector2(2f, 1f);
-    [SerializeField] private Vector2 scrollDirection = new Vector2(0.75f, 0.4f);
-    [SerializeField] private float scrollSpeed = 0.2f;
-
-    [Header("Rendering")]
+    [Header("Visuals")]
+    [Tooltip("Drag a Transparent URP Material here if you want to see the wall. Leave empty for invisible physics wall.")]
     [SerializeField] private Material wallMaterial;
-    [SerializeField] private bool addCollider = true;
+    
+    [Tooltip("If true, the wall is invisible but stops the player.")]
+    [SerializeField] private bool invisibleWall = false;
+
+    [Header("UV Settings (Only if Material assigned)")]
+    [SerializeField] private Vector2 uvTiling = new Vector2(0.1f, 0.1f); // Wide stripes default
 
     private MarchingCubes _mc;
     private GameObject[] _walls;
     private MeshRenderer[] _renderers;
     private Material _runtimeMaterial;
-    private Texture2D _runtimeTexture;
 
     private int _lastWidth;
     private int _lastHeight;
@@ -38,33 +34,47 @@ public class EdgeOfWorldWall : MonoBehaviour
 
     private static readonly string[] WallNames = { "EdgeWall_North", "EdgeWall_South", "EdgeWall_East", "EdgeWall_West" };
 
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+    private static void EnsureEdgeWallsRuntime()
+    {
+#if UNITY_2023_1_OR_NEWER
+        var marchingCubes = Object.FindObjectsByType<MarchingCubes>(FindObjectsSortMode.None);
+#else
+        var marchingCubes = Object.FindObjectsOfType<MarchingCubes>();
+#endif
+        if (marchingCubes == null) return;
+
+        for (int i = 0; i < marchingCubes.Length; i++)
+        {
+            if (marchingCubes[i] == null) continue;
+            if (marchingCubes[i].GetComponent<EdgeOfWorldWall>() == null)
+                marchingCubes[i].gameObject.AddComponent<EdgeOfWorldWall>();
+        }
+    }
+
     private void OnEnable()
     {
         _mc = GetComponent<MarchingCubes>();
         BuildWalls();
-        UpdateScroll(true);
     }
 
     private void OnDisable()
     {
         if (_runtimeMaterial != null)
         {
-            DestroyImmediate(_runtimeMaterial);
+            if (Application.isPlaying) Destroy(_runtimeMaterial);
+            else DestroyImmediate(_runtimeMaterial);
             _runtimeMaterial = null;
-        }
-        if (_runtimeTexture != null)
-        {
-            DestroyImmediate(_runtimeTexture);
-            _runtimeTexture = null;
         }
     }
 
+#if UNITY_EDITOR
     private void OnValidate()
     {
         if (!isActiveAndEnabled) return;
         BuildWalls();
-        UpdateScroll(true);
     }
+#endif
 
     private void Update()
     {
@@ -73,7 +83,6 @@ public class EdgeOfWorldWall : MonoBehaviour
         {
             BuildWalls();
         }
-        UpdateScroll(false);
     }
 
     private bool NeedsRebuild()
@@ -91,7 +100,7 @@ public class EdgeOfWorldWall : MonoBehaviour
         _lastResolution = _mc.Resolution;
 
         EnsureWalls();
-        EnsureMaterial();
+        UpdateMaterialState();
 
         float sizeX = _mc.Width * _mc.Resolution;
         float sizeZ = _mc.Width * _mc.Resolution;
@@ -120,45 +129,91 @@ public class EdgeOfWorldWall : MonoBehaviour
 
         for (int i = 0; i < 4; i++)
         {
+            if (_walls[i] == null)
+            {
+                var existing = transform.Find(WallNames[i]);
+                if (existing != null)
+                {
+                    _walls[i] = existing.gameObject;
+                    _renderers[i] = existing.GetComponent<MeshRenderer>();
+                }
+            }
+
             if (_walls[i] != null) continue;
+
             var go = new GameObject(WallNames[i]);
             go.transform.SetParent(transform, false);
-            go.hideFlags = HideFlags.DontSave;
+            
+            // Allow saving in build, hide in editor hierarchy to keep clean
+            go.hideFlags = Application.isPlaying ? HideFlags.None : HideFlags.DontSave;
 
             go.AddComponent<MeshFilter>();
             _renderers[i] = go.AddComponent<MeshRenderer>();
-            if (addCollider)
-            {
-                go.AddComponent<MeshCollider>();
-            }
+            go.AddComponent<MeshCollider>(); // Physics Collider
+            
             _walls[i] = go;
         }
     }
 
-    private void EnsureMaterial()
+    private void UpdateMaterialState()
     {
+        // 1. If Invisible is checked, disable renderers
+        if (invisibleWall)
+        {
+            SetRenderersEnabled(false);
+            return;
+        }
+
+        // 2. If user provided a material, use it
         if (wallMaterial != null)
         {
+            SetRenderersEnabled(true);
             AssignMaterial(wallMaterial);
             return;
         }
 
+        // 3. Fallback: Try to generate a simple colored material
+        // If the shader is missing in build, we catch it and hide the wall.
         if (_runtimeMaterial == null)
         {
             Shader shader = Shader.Find("Universal Render Pipeline/Unlit");
-            if (shader == null) shader = Shader.Find("Unlit/Texture");
-            _runtimeMaterial = shader != null ? new Material(shader) : new Material(Shader.Find("Standard"));
-            _runtimeMaterial.name = "EdgeWall_RuntimeMat";
-            _runtimeMaterial.hideFlags = HideFlags.DontSave;
+            if (shader == null) shader = Shader.Find("Unlit/Color");
+            
+            if (shader != null)
+            {
+                _runtimeMaterial = new Material(shader);
+                _runtimeMaterial.color = new Color(0, 1, 1, 0.3f); // Cyan transparent
+                
+                // URP Transparency Setup via Code
+                _runtimeMaterial.SetFloat("_Surface", 1); // Transparent
+                _runtimeMaterial.SetFloat("_Blend", 0);
+                _runtimeMaterial.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
+                _runtimeMaterial.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+                _runtimeMaterial.SetInt("_ZWrite", 0);
+                _runtimeMaterial.renderQueue = 3000;
+            }
         }
 
-        if (_runtimeTexture == null || _runtimeTexture.width != textureSize)
+        // If we have a runtime material, show it. If not (shader missing), hide it.
+        if (_runtimeMaterial != null)
         {
-            _runtimeTexture = BuildStripeTexture();
+            SetRenderersEnabled(true);
+            AssignMaterial(_runtimeMaterial);
         }
+        else
+        {
+            // Shader missing in build -> Make invisible wall (Collider still works)
+            SetRenderersEnabled(false);
+        }
+    }
 
-        AssignMaterial(_runtimeMaterial);
-        ApplyTexture(_runtimeMaterial, _runtimeTexture);
+    private void SetRenderersEnabled(bool state)
+    {
+        if (_renderers == null) return;
+        for (int i = 0; i < _renderers.Length; i++)
+        {
+            if (_renderers[i] != null) _renderers[i].enabled = state;
+        }
     }
 
     private void AssignMaterial(Material mat)
@@ -166,42 +221,8 @@ public class EdgeOfWorldWall : MonoBehaviour
         if (_renderers == null) return;
         for (int i = 0; i < _renderers.Length; i++)
         {
-            if (_renderers[i] != null)
-            {
-                _renderers[i].sharedMaterial = mat;
-            }
+            if (_renderers[i] != null) _renderers[i].sharedMaterial = mat;
         }
-    }
-
-    private void ApplyTexture(Material mat, Texture2D tex)
-    {
-        if (mat == null || tex == null) return;
-        if (mat.HasProperty("_BaseMap"))
-            mat.SetTexture("_BaseMap", tex);
-        else if (mat.HasProperty("_MainTex"))
-            mat.SetTexture("_MainTex", tex);
-    }
-
-    private Texture2D BuildStripeTexture()
-    {
-        var tex = new Texture2D(textureSize, textureSize, TextureFormat.RGBA32, false);
-        tex.wrapMode = TextureWrapMode.Repeat;
-        tex.filterMode = FilterMode.Bilinear;
-        tex.name = "EdgeWall_Stripes";
-        tex.hideFlags = HideFlags.DontSave;
-
-        int period = Mathf.Max(1, textureSize / Mathf.Max(1, stripesPerTexture));
-
-        for (int y = 0; y < textureSize; y++)
-        {
-            for (int x = 0; x < textureSize; x++)
-            {
-                int band = ((x + y) / period) % 2;
-                tex.SetPixel(x, y, band == 0 ? stripeColorA : stripeColorB);
-            }
-        }
-        tex.Apply();
-        return tex;
     }
 
     private void ConfigureWall(int index, Vector3 localCenter, float width, float height, Vector3 facing)
@@ -220,16 +241,14 @@ public class EdgeOfWorldWall : MonoBehaviour
         Vector3 p2 = new Vector3(-halfW, halfH, 0f);
         Vector3 p3 = new Vector3(halfW, halfH, 0f);
 
-        var mesh = new Mesh
-        {
-            name = "EdgeWallMesh"
-        };
+        var mesh = new Mesh { name = "EdgeWallMesh" };
         mesh.SetVertices(new[] { p0, p1, p2, p3 });
-        // Double-sided so visible from inside and outside.
         mesh.SetTriangles(new[] { 0, 2, 1, 2, 3, 1, 1, 2, 0, 1, 3, 2 }, 0);
 
+        // Calculate UVs based on world size and Tiling setting
         float uScale = Mathf.Max(0.0001f, uvTiling.x) * width;
         float vScale = Mathf.Max(0.0001f, uvTiling.y) * height;
+
         mesh.SetUVs(0, new[]
         {
             new Vector2(0f, 0f),
@@ -243,24 +262,7 @@ public class EdgeOfWorldWall : MonoBehaviour
         var mf = wall.GetComponent<MeshFilter>();
         mf.sharedMesh = mesh;
 
-        if (addCollider)
-        {
-            var mc = wall.GetComponent<MeshCollider>();
-            if (mc != null) mc.sharedMesh = mesh;
-        }
-    }
-
-    private void UpdateScroll(bool force)
-    {
-        Material mat = wallMaterial != null ? wallMaterial : _runtimeMaterial;
-        if (mat == null) return;
-
-        float t = Application.isPlaying ? Time.time : Time.realtimeSinceStartup;
-        Vector2 offset = scrollDirection.normalized * (t * scrollSpeed);
-
-        if (mat.HasProperty("_BaseMap"))
-            mat.SetTextureOffset("_BaseMap", offset);
-        else if (mat.HasProperty("_MainTex"))
-            mat.SetTextureOffset("_MainTex", offset);
+        var mc = wall.GetComponent<MeshCollider>();
+        if (mc != null) mc.sharedMesh = mesh;
     }
 }

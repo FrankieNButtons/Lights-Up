@@ -48,7 +48,7 @@ public class DestroyCube : MonoBehaviour
     public List<PickaxeConfig> pickaxeConfigs = new List<PickaxeConfig>()
     {
         new PickaxeConfig { name = "Wood Pick", tier = PickaxeTier.Wood, breakSeconds = 5f, radius = 0.5f, canMine = new() { GenerateOres.OreType.Coal } },
-        new PickaxeConfig { name = "Stone Pick", tier = PickaxeTier.Stone, breakSeconds = 4f, radius = 1f, canMine = new() { GenerateOres.OreType.Coal, GenerateOres.OreType.Iron } },
+        new PickaxeConfig { name = "Stone Pick", tier = PickaxeTier.Stone, breakSeconds = 4f, radius = 1f, canMine = new() { GenerateOres.OreType.Coal, GenerateOres.OreType.Bronze, GenerateOres.OreType.Iron } },
         new PickaxeConfig { name = "Iron Pick", tier = PickaxeTier.Iron, breakSeconds = 3f, radius = 3f, canMine = new() { GenerateOres.OreType.Coal, GenerateOres.OreType.Bronze, GenerateOres.OreType.Iron, GenerateOres.OreType.Gold, GenerateOres.OreType.Diamond } },
         new PickaxeConfig { name = "Gold Pick", tier = PickaxeTier.Gold, breakSeconds = 2f, radius = 2f, canMine = new() { GenerateOres.OreType.Coal, GenerateOres.OreType.Iron } },
         new PickaxeConfig { name = "Diamond Pick", tier = PickaxeTier.Diamond, breakSeconds = 1f, radius = 3.5f, canMine = new() { GenerateOres.OreType.Coal, GenerateOres.OreType.Bronze, GenerateOres.OreType.Iron, GenerateOres.OreType.Gold, GenerateOres.OreType.Diamond } }

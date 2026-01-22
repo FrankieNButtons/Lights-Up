@@ -17,7 +17,7 @@ public class RoundManager : MonoBehaviour
     public static RoundManager Instance { get; private set; }
 
     [Header("Endurance")]
-    public float maxEndurance = 200f;
+    public float maxEndurance = 500f;
     public float standingDrainPerSecond = 1f;
     public float walkingDrainPerSecond = 2f;
     public float jumpingDrainPerSecond = 3f;
@@ -43,6 +43,16 @@ public class RoundManager : MonoBehaviour
     [Header("Round Flow")]
     public bool disableGameplayOnRoundEnd = true;
     public bool showSummaryOnRoundEnd = true;
+
+    [Header("Upgrades - Energy Drink")]
+    public int energyDrinkCost = 25;
+    public float energyDrinkEnduranceBonus = 50f;
+
+    [Header("Upgrades - Pickaxe")]
+    public int stonePickCost = 99;
+    public int ironPickCost = 199;
+    public int goldPickCost = 499;
+    public int diamondPickCost = 999;
 
     [Header("UI - General")]
     public Canvas playingCanvas;
@@ -74,9 +84,10 @@ public class RoundManager : MonoBehaviour
     public int TotalCredits => _totalCredits;
     public int LastRoundCredits => _lastRoundCredits;
     // public int TorchCount => _torchCount;
-    public float EnduranceConsumeRate => maxEndurance <= 0f
+    public float EnduranceConsumeRate => _roundMaxEndurance <= 0f
         ? 0f
-        : Mathf.Clamp01((maxEndurance - _endurance) / maxEndurance);
+        : Mathf.Clamp01((_roundMaxEndurance - _endurance) / _roundMaxEndurance);
+    public bool SummaryVisible => _summaryCanvas != null && _summaryCanvas.gameObject.activeSelf;
 
     private PlayerMovement _player;
     private GenerateOres _ores;
@@ -91,6 +102,8 @@ public class RoundManager : MonoBehaviour
     private float _statusUiTimer;
     private float _nextLitCheckTime;
     private bool _playerIsLit = true;
+    private float _roundMaxEndurance;
+    private int _pendingEnergyDrinks;
 
     private int _roundStartBonus;
     private readonly Dictionary<GenerateOres.OreType, int> _roundStartCounts = new();
@@ -99,6 +112,15 @@ public class RoundManager : MonoBehaviour
     private int _lastRoundCredits;
     // private int _torchCount;
     // private bool _torchInitialized;
+
+    private DestroyCube _destroyCube;
+    private PlaceTorch _torchPlacer;
+    private bool _pickaxeOwnershipInitialized;
+    private DestroyCube.PickaxeTier _currentPickaxe = DestroyCube.PickaxeTier.Wood;
+    private bool _pickaxeStoneOwned;
+    private bool _pickaxeIronOwned;
+    private bool _pickaxeGoldOwned;
+    private bool _pickaxeDiamondOwned;
 
     private RectTransform _leaderboardRoot;
     private TextMeshProUGUI _leaderboardText;
@@ -119,6 +141,16 @@ public class RoundManager : MonoBehaviour
     // private TextMeshProUGUI _upgradeTorchText;
     // private Button _buyTorchButton;
     // private Button _sellTorchButton;
+    private GameObject _energyDrinkRoot;
+    private TextMeshProUGUI _energyDrinkText;
+    private Button _energyDrinkButton;
+    private GameObject _pickaxeRoot;
+    private TextMeshProUGUI _pickaxeCurrentText;
+    private Button _pickaxePrevButton;
+    private Button _pickaxeNextButton;
+    private readonly Dictionary<DestroyCube.PickaxeTier, Button> _pickaxeBuyButtons = new();
+    private readonly Dictionary<DestroyCube.PickaxeTier, TextMeshProUGUI> _pickaxeBuyLabels = new();
+    private Button _resetButton;
 
     // Internal helper for UI generation
     private Sprite _proceduralSprite;
@@ -152,9 +184,12 @@ public class RoundManager : MonoBehaviour
             return;
         }
 
+        GameProgress.Load();
+
         Instance = this;
         DontDestroyOnLoad(gameObject);
         _endurance = maxEndurance;
+        _roundMaxEndurance = maxEndurance;
 
         // if (!_torchInitialized)
         // {
@@ -162,6 +197,7 @@ public class RoundManager : MonoBehaviour
         //     _torchInitialized = true;
         // }
 
+        LoadProgressFromStorage();
         UpdateUpgradePanelText();
     }
 
@@ -196,10 +232,22 @@ public class RoundManager : MonoBehaviour
 
         _roundActive = true;
         _roundEnded = false;
-        _endurance = maxEndurance;
+        _roundMaxEndurance = maxEndurance + (energyDrinkEnduranceBonus * Mathf.Max(0, _pendingEnergyDrinks));
+        _endurance = _roundMaxEndurance;
+        _pendingEnergyDrinks = 0;
+        GameProgress.SetPendingEnergyDrinks(_pendingEnergyDrinks);
+        UpdateUpgradePanelText();
         CaptureRoundBaseline();
         HideSummaryPanel();
         SetGameplayEnabled(true);
+
+        if (_torchPlacer == null)
+            _torchPlacer = Object.FindAnyObjectByType<PlaceTorch>();
+        if (_torchPlacer != null)
+            _torchPlacer.NotifyRoundStarted();
+
+        EnsurePickaxeState();
+        ApplyPickaxeToPlayer();
     }
 
     public bool IsPlayerUnderSky()
@@ -223,7 +271,7 @@ public class RoundManager : MonoBehaviour
         return true;
     }
 
-    public void EndRound(RoundEndReason reason)
+    public void EndRound(RoundEndReason reason, bool? returnSafeOverride = null)
     {
         if (!_roundActive || _roundEnded)
             return;
@@ -235,7 +283,15 @@ public class RoundManager : MonoBehaviour
         int oreBonus = GetRoundOreBonus();
         float lightUpRate = _coverage != null ? _coverage.LitRatio : 0f;
         float enduranceRate = EnduranceConsumeRate;
-        bool returnSave = IsPlayerUnderSky();
+        bool returnSave = returnSafeOverride ?? IsPlayerUnderSky();
+
+        if (!returnSave)
+        {
+            if (_torchPlacer == null)
+                _torchPlacer = Object.FindAnyObjectByType<PlaceTorch>();
+            if (_torchPlacer != null)
+                _torchPlacer.RefundTorchesForFailedRound();
+        }
 
         // 2. Apply "Return Save" Logic
         float safetyMultiplier = returnSave ? 1.0f : 0.5f;
@@ -249,6 +305,7 @@ public class RoundManager : MonoBehaviour
 
         _lastRoundCredits = finalCredit;
         _totalCredits += finalCredit;
+        GameProgress.SetCredits(_totalCredits);
 
         // Update external UI immediately
         UpdateUpgradePanelText();
@@ -350,6 +407,9 @@ public class RoundManager : MonoBehaviour
         if (upgradeCreditText == null)
             upgradeCreditText = FindUpgradeCreditText();
         // EnsureUpgradeTorchUI();
+        EnsureEnergyDrinkUI();
+        EnsurePickaxeUI();
+        EnsureResetButton();
 
         if (upgradeCreditText != null)
             upgradeCreditText.text = $"Total Credits: {_totalCredits}";
@@ -359,6 +419,9 @@ public class RoundManager : MonoBehaviour
         //     _buyTorchButton.interactable = _totalCredits >= torchBuyCost;
         // if (_sellTorchButton != null)
         //     _sellTorchButton.interactable = _torchCount > 0;
+
+        UpdateEnergyDrinkUI();
+        UpdatePickaxeUI();
     }
 
     private TextMeshProUGUI FindUpgradeCreditText()
@@ -386,6 +449,403 @@ public class RoundManager : MonoBehaviour
         }
 
         return textGo != null ? textGo.GetComponent<TextMeshProUGUI>() : null;
+    }
+
+    private void EnsureEnergyDrinkUI()
+    {
+        if (_startMenu == null || _startMenu.upgradePanel == null)
+            return;
+        if (_energyDrinkRoot != null)
+            return;
+
+        var rootGo = new GameObject("EnergyDrinkPanel");
+        rootGo.transform.SetParent(_startMenu.upgradePanel.transform, false);
+        _energyDrinkRoot = rootGo;
+
+        var rootRect = rootGo.AddComponent<RectTransform>();
+        rootRect.anchorMin = new Vector2(0.5f, 0.5f);
+        rootRect.anchorMax = new Vector2(0.5f, 0.5f);
+        rootRect.pivot = new Vector2(0.5f, 0.5f);
+        rootRect.anchoredPosition = new Vector2(0f, 160f);
+        rootRect.sizeDelta = new Vector2(420f, 140f);
+
+        var bg = rootGo.AddComponent<Image>();
+        bg.color = new Color(0.08f, 0.08f, 0.08f, 0.6f);
+
+        var title = CreateText(rootGo.transform, "EnergyDrinkTitle", 24, TextAlignmentOptions.TopLeft);
+        title.text = "Energy Drink";
+        title.color = Color.white;
+        var titleRect = title.rectTransform;
+        titleRect.anchorMin = new Vector2(0f, 1f);
+        titleRect.anchorMax = new Vector2(1f, 1f);
+        titleRect.pivot = new Vector2(0f, 1f);
+        titleRect.anchoredPosition = new Vector2(16f, -12f);
+        titleRect.sizeDelta = new Vector2(-32f, 28f);
+
+        _energyDrinkText = CreateText(rootGo.transform, "EnergyDrinkText", 20, TextAlignmentOptions.TopLeft);
+        _energyDrinkText.color = Color.white;
+        var textRect = _energyDrinkText.rectTransform;
+        textRect.anchorMin = new Vector2(0f, 1f);
+        textRect.anchorMax = new Vector2(1f, 1f);
+        textRect.pivot = new Vector2(0f, 1f);
+        textRect.anchoredPosition = new Vector2(16f, -48f);
+        textRect.sizeDelta = new Vector2(-32f, 52f);
+
+        _energyDrinkButton = CreateActionButton(rootGo.transform, "BuyEnergyDrink", $"Buy +1 ({energyDrinkCost} Credit)", new Vector2(16f, 12f), new Vector2(240f, 36f));
+        _energyDrinkButton.onClick.AddListener(BuyEnergyDrink);
+    }
+
+    private void UpdateEnergyDrinkUI()
+    {
+        if (_energyDrinkText != null)
+        {
+            float bonus = Mathf.Max(0f, _pendingEnergyDrinks * energyDrinkEnduranceBonus);
+            _energyDrinkText.text = $"Energy Drinks: {_pendingEnergyDrinks}\nNext Round Endurance: +{bonus:0}";
+        }
+
+        if (_energyDrinkButton != null)
+            _energyDrinkButton.interactable = _totalCredits >= energyDrinkCost;
+    }
+
+    public void BuyEnergyDrink()
+    {
+        if (!TrySpendCredits(energyDrinkCost))
+            return;
+
+        _pendingEnergyDrinks += 1;
+        GameProgress.SetPendingEnergyDrinks(_pendingEnergyDrinks);
+        UpdateUpgradePanelText();
+    }
+
+    private void EnsurePickaxeUI()
+    {
+        if (_startMenu == null || _startMenu.upgradePanel == null)
+            return;
+        if (_pickaxeRoot != null)
+            return;
+
+        EnsurePickaxeState();
+
+        var rootGo = new GameObject("PickaxePanel");
+        rootGo.transform.SetParent(_startMenu.upgradePanel.transform, false);
+        _pickaxeRoot = rootGo;
+
+        var rootRect = rootGo.AddComponent<RectTransform>();
+        rootRect.anchorMin = new Vector2(0.5f, 0.5f);
+        rootRect.anchorMax = new Vector2(0.5f, 0.5f);
+        rootRect.pivot = new Vector2(0.5f, 0.5f);
+        rootRect.anchoredPosition = new Vector2(0f, -310f);
+        rootRect.sizeDelta = new Vector2(560f, 340f);
+
+        var bg = rootGo.AddComponent<Image>();
+        bg.color = new Color(0.08f, 0.08f, 0.08f, 0.6f);
+
+        var title = CreateText(rootGo.transform, "PickaxeTitle", 24, TextAlignmentOptions.TopLeft);
+        title.text = "Pickaxe";
+        title.color = Color.white;
+        var titleRect = title.rectTransform;
+        titleRect.anchorMin = new Vector2(0f, 1f);
+        titleRect.anchorMax = new Vector2(1f, 1f);
+        titleRect.pivot = new Vector2(0f, 1f);
+        titleRect.anchoredPosition = new Vector2(16f, -12f);
+        titleRect.sizeDelta = new Vector2(-32f, 28f);
+
+        _pickaxeCurrentText = CreateText(rootGo.transform, "PickaxeCurrent", 20, TextAlignmentOptions.Left);
+        _pickaxeCurrentText.color = Color.white;
+        var currentRect = _pickaxeCurrentText.rectTransform;
+        currentRect.anchorMin = new Vector2(0f, 1f);
+        currentRect.anchorMax = new Vector2(1f, 1f);
+        currentRect.pivot = new Vector2(0f, 1f);
+        currentRect.anchoredPosition = new Vector2(100f, -48f);
+        currentRect.sizeDelta = new Vector2(-200f, 26f);
+
+        _pickaxePrevButton = CreateActionButton(rootGo.transform, "PickaxePrev", "Prev", new Vector2(16f, -48f), new Vector2(70f, 32f));
+        var prevRect = _pickaxePrevButton.GetComponent<RectTransform>();
+        prevRect.anchorMin = new Vector2(0f, 1f);
+        prevRect.anchorMax = new Vector2(0f, 1f);
+        prevRect.pivot = new Vector2(0f, 1f);
+        _pickaxePrevButton.onClick.AddListener(() => CyclePickaxe(-1));
+
+        _pickaxeNextButton = CreateActionButton(rootGo.transform, "PickaxeNext", "Next", new Vector2(-16f, -48f), new Vector2(70f, 32f));
+        var nextRect = _pickaxeNextButton.GetComponent<RectTransform>();
+        nextRect.anchorMin = new Vector2(1f, 1f);
+        nextRect.anchorMax = new Vector2(1f, 1f);
+        nextRect.pivot = new Vector2(1f, 1f);
+        _pickaxeNextButton.onClick.AddListener(() => CyclePickaxe(1));
+
+        CreatePickaxeRow(rootGo.transform, DestroyCube.PickaxeTier.Stone, stonePickCost, new Vector2(16f, -90f));
+        CreatePickaxeRow(rootGo.transform, DestroyCube.PickaxeTier.Iron, ironPickCost, new Vector2(16f, -126f));
+        CreatePickaxeRow(rootGo.transform, DestroyCube.PickaxeTier.Gold, goldPickCost, new Vector2(16f, -162f));
+        CreatePickaxeRow(rootGo.transform, DestroyCube.PickaxeTier.Diamond, diamondPickCost, new Vector2(16f, -198f));
+    }
+
+    private void EnsureResetButton()
+    {
+        if (_startMenu == null || _startMenu.upgradePanel == null)
+            return;
+        if (_resetButton != null)
+            return;
+
+        _resetButton = CreateActionButton(_startMenu.upgradePanel.transform, "ResetProgressButton", "Reset Game", Vector2.zero, new Vector2(240f, 38f));
+        var rect = _resetButton.GetComponent<RectTransform>();
+        rect.anchorMin = new Vector2(0.5f, 0f);
+        rect.anchorMax = new Vector2(0.5f, 0f);
+        rect.pivot = new Vector2(0.5f, 0f);
+        rect.anchoredPosition = new Vector2(0f, 16f);
+
+        _resetButton.onClick.AddListener(ResetProgress);
+    }
+
+    private void CreatePickaxeRow(Transform parent, DestroyCube.PickaxeTier tier, int cost, Vector2 anchoredPosition)
+    {
+        var rowGo = new GameObject($"{tier}Row");
+        rowGo.transform.SetParent(parent, false);
+        var rowRect = rowGo.AddComponent<RectTransform>();
+        rowRect.anchorMin = new Vector2(0f, 1f);
+        rowRect.anchorMax = new Vector2(1f, 1f);
+        rowRect.pivot = new Vector2(0f, 1f);
+        rowRect.anchoredPosition = anchoredPosition;
+        rowRect.sizeDelta = new Vector2(-32f, 30f);
+
+        var label = CreateText(rowGo.transform, $"{tier}Label", 18, TextAlignmentOptions.Left);
+        label.text = $"{GetPickaxeName(tier)}";
+        label.color = Color.white;
+        var labelRect = label.rectTransform;
+        labelRect.anchorMin = new Vector2(0f, 0.5f);
+        labelRect.anchorMax = new Vector2(0f, 0.5f);
+        labelRect.pivot = new Vector2(0f, 0.5f);
+        labelRect.anchoredPosition = new Vector2(0f, 0f);
+        labelRect.sizeDelta = new Vector2(220f, 26f);
+
+        var button = CreateActionButton(rowGo.transform, $"{tier}BuyButton", $"Buy ({cost} Credit)", new Vector2(0f, 0f), new Vector2(200f, 28f));
+        var buttonRect = button.GetComponent<RectTransform>();
+        buttonRect.anchorMin = new Vector2(1f, 0.5f);
+        buttonRect.anchorMax = new Vector2(1f, 0.5f);
+        buttonRect.pivot = new Vector2(1f, 0.5f);
+        buttonRect.anchoredPosition = new Vector2(-10f, 0f);
+        button.onClick.AddListener(() => BuyPickaxe(tier));
+        _pickaxeBuyButtons[tier] = button;
+        _pickaxeBuyLabels[tier] = button.GetComponentInChildren<TextMeshProUGUI>(true);
+    }
+
+    private void UpdatePickaxeUI()
+    {
+        EnsurePickaxeState();
+
+        if (_pickaxeCurrentText != null)
+            _pickaxeCurrentText.text = $"Current: {GetPickaxeName(_currentPickaxe)}";
+
+        int ownedCount = GetOwnedPickaxeCount();
+        bool canSwitch = ownedCount > 1;
+        if (_pickaxePrevButton != null)
+            _pickaxePrevButton.interactable = canSwitch;
+        if (_pickaxeNextButton != null)
+            _pickaxeNextButton.interactable = canSwitch;
+
+        UpdatePickaxeRow(DestroyCube.PickaxeTier.Stone, stonePickCost, _pickaxeStoneOwned);
+        UpdatePickaxeRow(DestroyCube.PickaxeTier.Iron, ironPickCost, _pickaxeIronOwned);
+        UpdatePickaxeRow(DestroyCube.PickaxeTier.Gold, goldPickCost, _pickaxeGoldOwned);
+        UpdatePickaxeRow(DestroyCube.PickaxeTier.Diamond, diamondPickCost, _pickaxeDiamondOwned);
+    }
+
+    private void UpdatePickaxeRow(DestroyCube.PickaxeTier tier, int cost, bool owned)
+    {
+        if (_pickaxeBuyButtons.TryGetValue(tier, out Button button))
+            button.interactable = !owned && _totalCredits >= cost;
+
+        if (_pickaxeBuyLabels.TryGetValue(tier, out TextMeshProUGUI label))
+            label.text = owned ? "Owned" : $"Buy ({cost} Credit)";
+    }
+
+    private void BuyPickaxe(DestroyCube.PickaxeTier tier)
+    {
+        if (IsPickaxeOwned(tier))
+            return;
+
+        int cost = GetPickaxeCost(tier);
+        if (!TrySpendCredits(cost))
+            return;
+
+        SetPickaxeOwned(tier, true);
+        SetCurrentPickaxe(tier);
+        UpdateUpgradePanelText();
+    }
+
+    private void CyclePickaxe(int direction)
+    {
+        DestroyCube.PickaxeTier next = GetNextOwnedPickaxe(_currentPickaxe, direction);
+        SetCurrentPickaxe(next);
+    }
+
+    private void SetCurrentPickaxe(DestroyCube.PickaxeTier tier)
+    {
+        _currentPickaxe = tier;
+        ApplyPickaxeToPlayer();
+        GameProgress.SetCurrentPickaxe((int)_currentPickaxe);
+        UpdatePickaxeUI();
+    }
+
+    private void ApplyPickaxeToPlayer()
+    {
+        if (_destroyCube == null)
+            _destroyCube = Object.FindAnyObjectByType<DestroyCube>();
+        if (_destroyCube != null)
+            _destroyCube.SetPickaxeTier(_currentPickaxe);
+    }
+
+    private int GetPickaxeCost(DestroyCube.PickaxeTier tier)
+    {
+        return tier switch
+        {
+            DestroyCube.PickaxeTier.Stone => stonePickCost,
+            DestroyCube.PickaxeTier.Iron => ironPickCost,
+            DestroyCube.PickaxeTier.Gold => goldPickCost,
+            DestroyCube.PickaxeTier.Diamond => diamondPickCost,
+            _ => 0
+        };
+    }
+
+    private string GetPickaxeName(DestroyCube.PickaxeTier tier)
+    {
+        return tier switch
+        {
+            DestroyCube.PickaxeTier.Wood => "Wood Pick",
+            DestroyCube.PickaxeTier.Stone => "Stone Pick",
+            DestroyCube.PickaxeTier.Iron => "Iron Pick",
+            DestroyCube.PickaxeTier.Gold => "Gold Pick",
+            DestroyCube.PickaxeTier.Diamond => "Diamond Pick",
+            _ => "Pickaxe"
+        };
+    }
+
+    private bool IsPickaxeOwned(DestroyCube.PickaxeTier tier)
+    {
+        return tier switch
+        {
+            DestroyCube.PickaxeTier.Wood => true,
+            DestroyCube.PickaxeTier.Stone => _pickaxeStoneOwned,
+            DestroyCube.PickaxeTier.Iron => _pickaxeIronOwned,
+            DestroyCube.PickaxeTier.Gold => _pickaxeGoldOwned,
+            DestroyCube.PickaxeTier.Diamond => _pickaxeDiamondOwned,
+            _ => false
+        };
+    }
+
+    private void SetPickaxeOwned(DestroyCube.PickaxeTier tier, bool owned)
+    {
+        switch (tier)
+        {
+            case DestroyCube.PickaxeTier.Stone:
+                _pickaxeStoneOwned = owned;
+                break;
+            case DestroyCube.PickaxeTier.Iron:
+                _pickaxeIronOwned = owned;
+                break;
+            case DestroyCube.PickaxeTier.Gold:
+                _pickaxeGoldOwned = owned;
+                break;
+            case DestroyCube.PickaxeTier.Diamond:
+                _pickaxeDiamondOwned = owned;
+                break;
+        }
+
+        int mask = 1;
+        if (_pickaxeStoneOwned) mask |= 1 << (int)DestroyCube.PickaxeTier.Stone;
+        if (_pickaxeIronOwned) mask |= 1 << (int)DestroyCube.PickaxeTier.Iron;
+        if (_pickaxeGoldOwned) mask |= 1 << (int)DestroyCube.PickaxeTier.Gold;
+        if (_pickaxeDiamondOwned) mask |= 1 << (int)DestroyCube.PickaxeTier.Diamond;
+        GameProgress.SetPickaxeOwnedMask(mask);
+    }
+
+    private int GetOwnedPickaxeCount()
+    {
+        int count = 1; // Wood is always owned.
+        if (_pickaxeStoneOwned) count++;
+        if (_pickaxeIronOwned) count++;
+        if (_pickaxeGoldOwned) count++;
+        if (_pickaxeDiamondOwned) count++;
+        return count;
+    }
+
+    private DestroyCube.PickaxeTier GetNextOwnedPickaxe(DestroyCube.PickaxeTier current, int direction)
+    {
+        DestroyCube.PickaxeTier[] order =
+        {
+            DestroyCube.PickaxeTier.Wood,
+            DestroyCube.PickaxeTier.Stone,
+            DestroyCube.PickaxeTier.Iron,
+            DestroyCube.PickaxeTier.Gold,
+            DestroyCube.PickaxeTier.Diamond
+        };
+
+        int idx = 0;
+        for (int i = 0; i < order.Length; i++)
+        {
+            if (order[i] == current)
+            {
+                idx = i;
+                break;
+            }
+        }
+
+        for (int step = 0; step < order.Length; step++)
+        {
+            idx = (idx + direction + order.Length) % order.Length;
+            if (IsPickaxeOwned(order[idx]))
+                return order[idx];
+        }
+
+        return current;
+    }
+
+    private void EnsurePickaxeState()
+    {
+        if (_pickaxeOwnershipInitialized)
+            return;
+
+        GameProgress.Load();
+
+        int mask = GameProgress.PickaxeOwnedMask;
+        _pickaxeStoneOwned = (mask & (1 << (int)DestroyCube.PickaxeTier.Stone)) != 0;
+        _pickaxeIronOwned = (mask & (1 << (int)DestroyCube.PickaxeTier.Iron)) != 0;
+        _pickaxeGoldOwned = (mask & (1 << (int)DestroyCube.PickaxeTier.Gold)) != 0;
+        _pickaxeDiamondOwned = (mask & (1 << (int)DestroyCube.PickaxeTier.Diamond)) != 0;
+
+        _currentPickaxe = (DestroyCube.PickaxeTier)Mathf.Clamp(GameProgress.CurrentPickaxe, 0, 4);
+        if (!IsPickaxeOwned(_currentPickaxe))
+            _currentPickaxe = DestroyCube.PickaxeTier.Wood;
+
+        _pickaxeOwnershipInitialized = true;
+    }
+
+    private Button CreateActionButton(Transform parent, string name, string label, Vector2 anchoredPosition, Vector2 sizeDelta)
+    {
+        var btnGo = new GameObject(name);
+        btnGo.transform.SetParent(parent, false);
+        var rect = btnGo.AddComponent<RectTransform>();
+        rect.anchorMin = new Vector2(0f, 0f);
+        rect.anchorMax = new Vector2(0f, 0f);
+        rect.pivot = new Vector2(0f, 0f);
+        rect.anchoredPosition = anchoredPosition;
+        rect.sizeDelta = sizeDelta;
+
+        var img = btnGo.AddComponent<Image>();
+        img.color = new Color(0.1f, 0.1f, 0.1f, 0.75f);
+
+        var button = btnGo.AddComponent<Button>();
+        button.targetGraphic = img;
+
+        var text = CreateText(btnGo.transform, "Label", 18, TextAlignmentOptions.Center);
+        text.text = label;
+        text.color = Color.white;
+        text.enableWordWrapping = true;
+        var textRect = text.rectTransform;
+        textRect.anchorMin = Vector2.zero;
+        textRect.anchorMax = Vector2.one;
+        textRect.offsetMin = Vector2.zero;
+        textRect.offsetMax = Vector2.zero;
+
+        return button;
     }
 
     #if false // Torch inventory moved to PlaceTorch.
@@ -475,6 +935,10 @@ public class RoundManager : MonoBehaviour
             _coverage = Object.FindAnyObjectByType<CaveLightCoverage>();
         if (_startMenu == null)
             _startMenu = Object.FindAnyObjectByType<StartMenuController>();
+        if (_destroyCube == null)
+            _destroyCube = Object.FindAnyObjectByType<DestroyCube>();
+        if (_torchPlacer == null)
+            _torchPlacer = Object.FindAnyObjectByType<PlaceTorch>();
 
         if (playingCanvas == null)
         {
@@ -482,6 +946,15 @@ public class RoundManager : MonoBehaviour
             if (playingUi != null)
                 playingCanvas = playingUi.GetComponent<Canvas>();
         }
+    }
+
+    private void LoadProgressFromStorage()
+    {
+        _totalCredits = GameProgress.Credits;
+        _pendingEnergyDrinks = GameProgress.PendingEnergyDrinks;
+        _pickaxeOwnershipInitialized = false;
+        EnsurePickaxeState();
+        ApplyPickaxeToPlayer();
     }
 
     private void CaptureRoundBaseline()
@@ -693,10 +1166,11 @@ public class RoundManager : MonoBehaviour
 
         _statusUiTimer = uiUpdateInterval;
 
-        float enduranceRatio = maxEndurance <= 0f ? 0f : Mathf.Clamp01(_endurance / maxEndurance);
+        float enduranceMax = _roundMaxEndurance > 0f ? _roundMaxEndurance : maxEndurance;
+        float enduranceRatio = enduranceMax <= 0f ? 0f : Mathf.Clamp01(_endurance / enduranceMax);
         _enduranceFill.fillAmount = enduranceRatio;
         if (_enduranceText != null)
-            _enduranceText.text = $"{Mathf.CeilToInt(_endurance)}/{Mathf.CeilToInt(maxEndurance)}";
+            _enduranceText.text = $"{Mathf.CeilToInt(_endurance)}/{Mathf.CeilToInt(enduranceMax)}";
 
         float lightRatio = _coverage != null ? Mathf.Clamp01(_coverage.LitRatio) : 0f;
         _lightFill.fillAmount = lightRatio;
@@ -879,6 +1353,9 @@ public class RoundManager : MonoBehaviour
         EnsureSummaryUI();
         if (_summaryCanvas == null) return;
 
+        SetLeaderboardVisible(false);
+        ForcePlayerIdleAnimation();
+
         _summaryCanvas.gameObject.SetActive(true);
         Cursor.visible = true;
         Cursor.lockState = CursorLockMode.None;
@@ -909,6 +1386,7 @@ public class RoundManager : MonoBehaviour
             _creditRoutine = null;
         }
         _summaryCanvas.gameObject.SetActive(false);
+        SetLeaderboardVisible(true);
     }
 
     public void DismissSummaryPanel()
@@ -955,6 +1433,22 @@ public class RoundManager : MonoBehaviour
             _creditEarnedText.text = $"Credit Earned: {finalCredit}";
     }
 
+    private void SetLeaderboardVisible(bool visible)
+    {
+        if (_leaderboardRoot != null)
+            _leaderboardRoot.gameObject.SetActive(visible);
+    }
+
+    private void ForcePlayerIdleAnimation()
+    {
+        if (_player == null || _player.animator == null)
+            return;
+
+        _player.animator.SetBool("Move", false);
+        _player.animator.SetBool("Mine", false);
+        _player.animator.speed = 1f;
+    }
+
     public bool TrySpendCredits(int amount)
     {
         if (amount <= 0)
@@ -963,6 +1457,7 @@ public class RoundManager : MonoBehaviour
             return false;
 
         _totalCredits -= amount;
+        GameProgress.SetCredits(_totalCredits);
         UpdateUpgradePanelText();
         return true;
     }
@@ -973,7 +1468,24 @@ public class RoundManager : MonoBehaviour
             return;
 
         _totalCredits = Mathf.Max(0, _totalCredits + amount);
+        GameProgress.SetCredits(_totalCredits);
         UpdateUpgradePanelText();
+    }
+
+    public void ResetProgress()
+    {
+        GameProgress.ResetAll();
+        LoadProgressFromStorage();
+        _pendingEnergyDrinks = 0;
+        _roundMaxEndurance = maxEndurance;
+        _endurance = _roundMaxEndurance;
+        UpdateUpgradePanelText();
+        UpdateStatusUI();
+
+        if (_torchPlacer == null)
+            _torchPlacer = Object.FindAnyObjectByType<PlaceTorch>();
+        if (_torchPlacer != null)
+            _torchPlacer.ResetTorches();
     }
 
     #if false // Torch inventory moved to PlaceTorch.

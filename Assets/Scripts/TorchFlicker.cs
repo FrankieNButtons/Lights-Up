@@ -3,6 +3,8 @@ using UnityEngine;
 [RequireComponent(typeof(Light))]
 public class TorchFlicker : MonoBehaviour
 {
+    public static bool FlickerEnabled = true;
+
     public float baseIntensity = 3f;
     public float flickerAmount = 0.35f;
     public float flickerSpeed = 6f;
@@ -20,9 +22,20 @@ public class TorchFlicker : MonoBehaviour
     private void Update()
     {
         if (_light == null) return;
+        if (!FlickerEnabled)
+        {
+            _light.intensity = baseIntensity;
+            _light.color = color;
+            return;
+        }
         float n = Mathf.PerlinNoise(_seed, Time.time * flickerSpeed);
         float flicker = (n - 0.5f) * 2f * flickerAmount;
         _light.intensity = Mathf.Max(0f, baseIntensity + flicker);
         _light.color = color;
+    }
+
+    public static void SetGlobalFlickerEnabled(bool enabled)
+    {
+        FlickerEnabled = enabled;
     }
 }
