@@ -8,12 +8,14 @@ public class MouseMovement : MonoBehaviour
 
     [Header("Settings")]
     [Tooltip("Mouse sensitivity multiplier.")]
-    public float mouseSensitivity = 1500f;
+    public float mouseSensitivity = 1000f;
 
     private float xRotation = 0f;
 
     void Start()
     {
+        GameSettings.Load();
+        mouseSensitivity = GameSettings.MouseSensitivity;
         // Lock and hide cursor
         Cursor.lockState = CursorLockMode.Locked;
         Cursor.visible = false;
@@ -21,9 +23,10 @@ public class MouseMovement : MonoBehaviour
 
     void Update()
     {
+        float sensitivity = GameSettings.MouseSensitivity;
         // --- Read mouse input ---
-        float mouseX = Input.GetAxis("Mouse X") * mouseSensitivity * Time.deltaTime;
-        float mouseY = Input.GetAxis("Mouse Y") * mouseSensitivity * Time.deltaTime;
+        float mouseX = Input.GetAxis("Mouse X") * sensitivity * Time.deltaTime;
+        float mouseY = Input.GetAxis("Mouse Y") * sensitivity * Time.deltaTime;
 
         // --- Vertical rotation (pitch) ---
         xRotation -= mouseY;

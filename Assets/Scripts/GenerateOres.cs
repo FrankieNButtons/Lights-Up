@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.IO;
 using UnityEngine;
 using UnityEngine.Rendering;
 using Random = UnityEngine.Random;
@@ -48,6 +49,25 @@ public class GenerateOres : MonoBehaviour
     private Transform oreRoot;
     private Dictionary<Vector3Int, GameObject> oreVisuals = new();
     private int[,] topSolidY;
+    private string _oreSnapshotDate;
+
+    private const string OreSnapshotFileName = "LightsUp_OreSnapshot.json";
+    private const string OreSnapshotDateKey = "LightsUp_OreSnapshotDate";
+
+    [Serializable]
+    private class OreSnapshot
+    {
+        public List<OreEntry> ores = new List<OreEntry>();
+    }
+
+    [Serializable]
+    private struct OreEntry
+    {
+        public int x;
+        public int y;
+        public int z;
+        public int type;
+    }
 
     // The total collected score
     private int totalBonus = 0;
@@ -138,15 +158,25 @@ public class GenerateOres : MonoBehaviour
     {
         mc.OnEditSphere += HandleCarve;
         BuildTopSolidMap();
-        GenerateVeins();
-        
-        // Initial exposure check (only shows ores already visible in caves)
-        UpdateExposure(new Vector3Int(0,0,0), new Vector3Int(mc.Width, mc.Height, mc.Width));
+        _oreSnapshotDate = DateTime.Now.ToString("yyyy-MM-dd");
+        bool loadedSnapshot = TryLoadOreSnapshot(out int preplacedCount);
+        GenerateVeins(preplacedCount);
+
+        if (!loadedSnapshot)
+        {
+            // Initial exposure check (only shows ores already visible in caves)
+            UpdateExposure(new Vector3Int(0, 0, 0), new Vector3Int(mc.Width, mc.Height, mc.Width));
+        }
     }
 
     private void OnDestroy()
     {
         if (mc != null) mc.OnEditSphere -= HandleCarve;
+    }
+
+    private void OnApplicationQuit()
+    {
+        SaveOreSnapshot();
     }
 
     private void BuildDict()
@@ -159,6 +189,133 @@ public class GenerateOres : MonoBehaviour
     private void AllocateGrid()
     {
         oreGrid = new OreType[mc.Width + 1, mc.Height + 1, mc.Width + 1];
+    }
+
+    private string GetSnapshotPath()
+    {
+        return Path.Combine(Application.persistentDataPath, OreSnapshotFileName);
+    }
+
+    private bool TryLoadOreSnapshot(out int preplacedCount)
+    {
+        preplacedCount = 0;
+        string path = GetSnapshotPath();
+        string today = DateTime.Now.ToString("yyyy-MM-dd");
+        string savedDate = PlayerPrefs.GetString(OreSnapshotDateKey, string.Empty);
+
+        if (!File.Exists(path))
+        {
+            if (!string.IsNullOrEmpty(savedDate))
+                PlayerPrefs.DeleteKey(OreSnapshotDateKey);
+            return false;
+        }
+
+        if (savedDate != today)
+        {
+            ClearOreSnapshot(path);
+            return false;
+        }
+
+        try
+        {
+            string json = File.ReadAllText(path);
+            if (string.IsNullOrEmpty(json))
+                return false;
+
+            var snapshot = JsonUtility.FromJson<OreSnapshot>(json);
+            if (snapshot == null || snapshot.ores == null)
+                return false;
+
+            foreach (var entry in snapshot.ores)
+            {
+                if (entry.x < 0 || entry.y < 0 || entry.z < 0)
+                    continue;
+                if (entry.x > mc.Width || entry.y > mc.Height || entry.z > mc.Width)
+                    continue;
+
+                var type = (OreType)entry.type;
+                if (type == OreType.None)
+                    continue;
+
+                if (oreGrid[entry.x, entry.y, entry.z] != OreType.None)
+                    continue;
+
+                oreGrid[entry.x, entry.y, entry.z] = type;
+                preplacedCount++;
+                SpawnVisual(new Vector3Int(entry.x, entry.y, entry.z), type, VoxelToWorld(entry.x, entry.y, entry.z));
+            }
+
+            _oreSnapshotDate = savedDate;
+            return true;
+        }
+        catch
+        {
+            ClearOreSnapshot(path);
+            return false;
+        }
+    }
+
+    private void SaveOreSnapshot()
+    {
+        if (!Application.isPlaying || oreGrid == null)
+            return;
+
+        string today = DateTime.Now.ToString("yyyy-MM-dd");
+        if (!string.IsNullOrEmpty(_oreSnapshotDate) && today != _oreSnapshotDate)
+        {
+            ClearOreSnapshot(GetSnapshotPath());
+            return;
+        }
+
+        var snapshot = new OreSnapshot();
+        foreach (var kvp in oreVisuals)
+        {
+            var pos = kvp.Key;
+            if (pos.x < 0 || pos.y < 0 || pos.z < 0)
+                continue;
+            if (pos.x > mc.Width || pos.y > mc.Height || pos.z > mc.Width)
+                continue;
+
+            OreType type = oreGrid[pos.x, pos.y, pos.z];
+            if (type == OreType.None)
+                continue;
+
+            snapshot.ores.Add(new OreEntry
+            {
+                x = pos.x,
+                y = pos.y,
+                z = pos.z,
+                type = (int)type
+            });
+        }
+
+        try
+        {
+            string json = JsonUtility.ToJson(snapshot);
+            File.WriteAllText(GetSnapshotPath(), json);
+            if (string.IsNullOrEmpty(_oreSnapshotDate))
+                _oreSnapshotDate = today;
+            PlayerPrefs.SetString(OreSnapshotDateKey, _oreSnapshotDate);
+            PlayerPrefs.Save();
+        }
+        catch
+        {
+            // Ignore write errors.
+        }
+    }
+
+    private void ClearOreSnapshot(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+        catch
+        {
+            // ignore
+        }
+        PlayerPrefs.DeleteKey(OreSnapshotDateKey);
     }
 
     private void BuildTopSolidMap()
@@ -216,9 +373,9 @@ public class GenerateOres : MonoBehaviour
     // ------------------------------------------------------------------
     // MINECRAFT-STYLE VEIN GENERATION
     // ------------------------------------------------------------------
-    private void GenerateVeins()
+    private void GenerateVeins(int preplacedCount)
     {
-        int totalPlaced = 0;
+        int totalPlaced = Mathf.Clamp(preplacedCount, 0, totalOreTarget);
         int safetyBreaker = 0;
         int maxAttempts = totalOreTarget * 20; 
 

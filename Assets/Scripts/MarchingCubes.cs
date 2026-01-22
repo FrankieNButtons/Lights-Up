@@ -1,5 +1,7 @@
+using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.IO;
 using UnityEngine;
 using UnityEngine.Rendering; // Required for ShadowCastingMode
 
@@ -52,6 +54,11 @@ public class MarchingCubes : MonoBehaviour
 
     // Field data
     private float[,,] _field;
+
+    private const string TerrainSnapshotFileName = "LightsUp_TerrainSnapshot.bin";
+    private const string TerrainSnapshotDateKey = "LightsUp_TerrainSnapshotDate";
+    private const int TerrainSnapshotVersion = 1;
+    private string _snapshotDate;
 
     /// <summary>
     /// Optional read-only access for external systems (ores, etc.).
@@ -119,7 +126,17 @@ public class MarchingCubes : MonoBehaviour
         _mr.receiveShadows = true;
 
         EnsureWireMat();
-        RebuildAll();
+        if (!Application.isPlaying)
+        {
+            RebuildAll();
+            return;
+        }
+
+        _snapshotDate = DateTime.Now.ToString("yyyy-MM-dd");
+        if (!TryLoadSnapshot())
+            RebuildAll();
+        else
+            EnsureMaterial();
     }
 
     private void OnValidate()
@@ -131,6 +148,11 @@ public class MarchingCubes : MonoBehaviour
             RebuildAll();
     }
 
+    private void OnApplicationQuit()
+    {
+        SaveSnapshot();
+    }
+
     [ContextMenu("Rebuild Now")]
     public void RebuildAll()
     {
@@ -139,6 +161,117 @@ public class MarchingCubes : MonoBehaviour
         MarchAllCells();
         BuildMesh();
         EnsureMaterial();
+    }
+
+    private string GetSnapshotPath()
+    {
+        return Path.Combine(Application.persistentDataPath, TerrainSnapshotFileName);
+    }
+
+    private bool TryLoadSnapshot()
+    {
+        string path = GetSnapshotPath();
+        string today = DateTime.Now.ToString("yyyy-MM-dd");
+        string savedDate = PlayerPrefs.GetString(TerrainSnapshotDateKey, string.Empty);
+
+        if (!File.Exists(path))
+        {
+            if (!string.IsNullOrEmpty(savedDate))
+                PlayerPrefs.DeleteKey(TerrainSnapshotDateKey);
+            return false;
+        }
+
+        if (savedDate != today)
+        {
+            ClearSnapshot(path);
+            return false;
+        }
+
+        try
+        {
+            using var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            using var reader = new BinaryReader(stream);
+            int version = reader.ReadInt32();
+            if (version != TerrainSnapshotVersion)
+            {
+                ClearSnapshot(path);
+                return false;
+            }
+
+            int savedWidth = reader.ReadInt32();
+            int savedHeight = reader.ReadInt32();
+            float savedResolution = reader.ReadSingle();
+            if (savedWidth != width || savedHeight != height || Mathf.Abs(savedResolution - resolution) > 0.0001f)
+                return false;
+
+            Allocate();
+            for (int x = 0; x <= width; x++)
+                for (int y = 0; y <= height; y++)
+                    for (int z = 0; z <= width; z++)
+                        _field[x, y, z] = reader.ReadSingle();
+
+            MarchAllCells();
+            BuildMesh();
+            _snapshotDate = savedDate;
+            return true;
+        }
+        catch
+        {
+            ClearSnapshot(path);
+            return false;
+        }
+    }
+
+    private void SaveSnapshot()
+    {
+        if (!Application.isPlaying || _field == null)
+            return;
+
+        string today = DateTime.Now.ToString("yyyy-MM-dd");
+        if (!string.IsNullOrEmpty(_snapshotDate) && today != _snapshotDate)
+        {
+            ClearSnapshot(GetSnapshotPath());
+            return;
+        }
+
+        string path = GetSnapshotPath();
+        try
+        {
+            using var stream = File.Open(path, FileMode.Create, FileAccess.Write, FileShare.None);
+            using var writer = new BinaryWriter(stream);
+            writer.Write(TerrainSnapshotVersion);
+            writer.Write(width);
+            writer.Write(height);
+            writer.Write(resolution);
+
+            for (int x = 0; x <= width; x++)
+                for (int y = 0; y <= height; y++)
+                    for (int z = 0; z <= width; z++)
+                        writer.Write(_field[x, y, z]);
+
+            if (string.IsNullOrEmpty(_snapshotDate))
+                _snapshotDate = today;
+            PlayerPrefs.SetString(TerrainSnapshotDateKey, _snapshotDate);
+            PlayerPrefs.Save();
+        }
+        catch
+        {
+            // Ignore write errors to avoid blocking quit.
+        }
+    }
+
+    private void ClearSnapshot(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+        catch
+        {
+            // ignore
+        }
+        PlayerPrefs.DeleteKey(TerrainSnapshotDateKey);
     }
 
     private void Allocate()

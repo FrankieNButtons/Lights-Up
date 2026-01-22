@@ -85,7 +85,11 @@ public class DestroyCube : MonoBehaviour
     PickaxeConfig _activePick;
     float _lastCannotBreakTime = -999f;
 
-    float _timer = 0f;
+    float _fillTimer = 0f;
+    float _carveProgress = 0f;
+    float _carveCycleDuration = 1f;
+    bool _carveCycleActive = false;
+    bool _carveBlocked = false;
     bool _holdingCarve = false;
     bool _holdingFill = false;
     bool _hasTarget = false;
@@ -149,12 +153,19 @@ public class DestroyCube : MonoBehaviour
         bool carveUp = Input.GetKeyUp(carveKey);
         bool fillUp = Input.GetKeyUp(fillKey);
 
-        if (carveUp || fillUp)
+        if (carveUp)
         {
-            _timer = 0f;
-            _hasTarget = false;
+            _holdingCarve = false;
+            _carveBlocked = false;
+            ResetCarveCycle();
             _regionLocked = false;
             _lockMC = null;
+        }
+
+        if (fillUp)
+        {
+            _holdingFill = false;
+            _fillTimer = 0f;
         }
 
         Vector3 origin = cam.transform.position + cam.transform.forward * rayStartOffset;
@@ -166,6 +177,8 @@ public class DestroyCube : MonoBehaviour
         {
             ClearPreview();
             _hasTarget = false;
+            _carveBlocked = false;
+            ResetCarveCycle();
             return;
         }
 
@@ -176,6 +189,8 @@ public class DestroyCube : MonoBehaviour
             {
                 ClearPreview();
                 _hasTarget = false;
+                _carveBlocked = false;
+                ResetCarveCycle();
                 return;
             }
         }
@@ -192,7 +207,8 @@ public class DestroyCube : MonoBehaviour
         if (carveDown)
         {
             _holdingCarve = true;
-            _timer = 0f;
+            _carveBlocked = false;
+            ResetCarveCycle();
 
             // lock the current edit region
             _regionLocked = true;
@@ -202,8 +218,13 @@ public class DestroyCube : MonoBehaviour
 
             if (!CanCarveAt(_lockPoint, out var blockedOre))
             {
+                _carveBlocked = true;
                 StartCoroutine(FlashFailedCarve(_lockHit));
                 ShowCannotBreakText(_lockPoint, blockedOre);
+            }
+            else
+            {
+                StartCarveCycle(true);
             }
         }
 
@@ -218,8 +239,6 @@ public class DestroyCube : MonoBehaviour
             UpdateHighlightRegion(hit);
         }
 
-        if (_hasTarget) _timer += Time.deltaTime;
-
         // --- carve loop ---
         if (_holdingCarve && carvePressed)
         {
@@ -230,26 +249,51 @@ public class DestroyCube : MonoBehaviour
                 {
                     _regionLocked = false;
                     _lockMC = null;
-                    _timer = 0f;
+                    _carveBlocked = false;
+                    ResetCarveCycle();
                 }
-                else if (_timer >= editInterval && _lockMC != null)
+                else
                 {
-                    _timer = 0f;
-
-                    // 🔄 Refresh the hit and lock point before carving
-                    if (Physics.Raycast(origin, dir, out RaycastHit newHit, maxDistance, terrainMask, QueryTriggerInteraction.Ignore))
+                    if (_carveBlocked)
                     {
-                        _lockHit = newHit;
-                        _lockPoint = newHit.point;
-                        _lockMC = newHit.collider.GetComponentInParent<MarchingCubes>();
+                        if (CanCarveAt(_lockPoint, out var blockedOre))
+                        {
+                            _carveBlocked = false;
+                            StartCarveCycle(true);
+                        }
+                        else if (Time.time - _lastCannotBreakTime >= cannotBreakTextCooldown)
+                        {
+                            StartCoroutine(FlashFailedCarve(_lockHit));
+                            ShowCannotBreakText(_lockPoint, blockedOre);
+                        }
                     }
 
-                    if (CanCarveAt(_lockPoint, out var blockedOre))
-                        _lockMC?.CarveSphere(_lockPoint, radius, intensity);
-                    else
+                    if (!_carveBlocked)
                     {
-                        StartCoroutine(FlashFailedCarve(_lockHit));
-                        ShowCannotBreakText(_lockPoint, blockedOre);
+                        AdvanceCarveCycle(Time.deltaTime);
+                        if (_carveProgress >= 1f && _lockMC != null)
+                        {
+                            // 🔄 Refresh the hit and lock point before carving
+                            if (Physics.Raycast(origin, dir, out RaycastHit newHit, maxDistance, terrainMask, QueryTriggerInteraction.Ignore))
+                            {
+                                _lockHit = newHit;
+                                _lockPoint = newHit.point;
+                                _lockMC = newHit.collider.GetComponentInParent<MarchingCubes>();
+                            }
+
+                            if (CanCarveAt(_lockPoint, out var blockedOre))
+                                _lockMC?.CarveSphere(_lockPoint, radius, intensity);
+                            else
+                            {
+                                _carveBlocked = true;
+                                ResetCarveCycle();
+                                StartCoroutine(FlashFailedCarve(_lockHit));
+                                ShowCannotBreakText(_lockPoint, blockedOre);
+                            }
+
+                            if (!_carveBlocked && carvePressed)
+                                StartCarveCycle(true);
+                        }
                     }
                 }
             }
@@ -260,22 +304,27 @@ public class DestroyCube : MonoBehaviour
                 _lockPoint = hit.point;
                 _lockHit = hit;
                 _lockMC = mc;
-            }
-        }
+                _carveBlocked = false;
 
-        if (carveUp)
-        {
-            _holdingCarve = false;
-            _timer = 0f;
-            _regionLocked = false;
-            _lockMC = null;
+                if (!CanCarveAt(_lockPoint, out var blockedOre))
+                {
+                    _carveBlocked = true;
+                    ResetCarveCycle();
+                    StartCoroutine(FlashFailedCarve(_lockHit));
+                    ShowCannotBreakText(_lockPoint, blockedOre);
+                }
+                else
+                {
+                    StartCarveCycle(true);
+                }
+            }
         }
 
         // --- fill logic (unchanged) ---
         if (fillDown)
         {
             _holdingFill = true;
-            _timer = 0f;
+            _fillTimer = 0f;
             if (!IsPlayerInsideFillSphere(hit.point, radius))
                 mc.FillSphere(hit.point, radius, intensity);
             else
@@ -283,19 +332,15 @@ public class DestroyCube : MonoBehaviour
         }
         else if (_holdingFill && fillPressed && _hasTarget)
         {
-            if (_timer >= editInterval)
+            _fillTimer += Time.deltaTime;
+            if (_fillTimer >= editInterval)
             {
-                _timer = 0f;
+                _fillTimer = 0f;
                 if (!IsPlayerInsideFillSphere(hit.point, radius))
                     mc.FillSphere(hit.point, radius, intensity);
                 else
                     StartCoroutine(FlashFailedFill(hit));
             }
-        }
-        if (fillUp)
-        {
-            _holdingFill = false;
-            _timer = 0f;
         }
 
         UpdateMiningAudio(carvePressed);
@@ -381,6 +426,23 @@ public class DestroyCube : MonoBehaviour
         if (_highlightTris.Count == 0) return;
         EnsureLineMaterial();
         _lineMat.SetPass(0);
+
+        int fillCount = Mathf.Clamp(Mathf.FloorToInt(_highlightTris.Count * _carveProgress), 0, _highlightTris.Count);
+        if (fillCount > 0)
+        {
+            GL.PushMatrix();
+            GL.Begin(GL.TRIANGLES);
+            GL.Color(new Color(1f, 1f, 1f, 0.5f));
+            for (int i = 0; i < fillCount; i++)
+            {
+                var tri = _highlightTris[i];
+                GL.Vertex(tri[0]);
+                GL.Vertex(tri[1]);
+                GL.Vertex(tri[2]);
+            }
+            GL.End();
+            GL.PopMatrix();
+        }
 
         GL.PushMatrix();
         GL.Begin(GL.LINES);
@@ -594,6 +656,7 @@ public class DestroyCube : MonoBehaviour
         if (_activePick == null) return;
         radius = _activePick.radius;
         editInterval = _activePick.breakSeconds;
+        _carveCycleDuration = Mathf.Max(0.01f, _activePick.breakSeconds + 1f);
     }
 
     private PickaxeConfig GetPickaxeConfig(PickaxeTier tier)
@@ -659,12 +722,35 @@ public class DestroyCube : MonoBehaviour
             case GenerateOres.OreType.Iron:
                 return PickaxeTier.Stone;
             case GenerateOres.OreType.Bronze:
+                return PickaxeTier.Stone;
             case GenerateOres.OreType.Gold:
             case GenerateOres.OreType.Diamond:
                 return PickaxeTier.Iron;
             default:
                 return PickaxeTier.Wood;
         }
+    }
+
+    private void StartCarveCycle(bool immediateFill)
+    {
+        _carveCycleActive = true;
+        _carveProgress = 0f;
+        if (immediateFill && _carveCycleDuration > 0f)
+            _carveProgress = Mathf.Clamp01(1f / _carveCycleDuration);
+    }
+
+    private void ResetCarveCycle()
+    {
+        _carveCycleActive = false;
+        _carveProgress = 0f;
+    }
+
+    private void AdvanceCarveCycle(float deltaTime)
+    {
+        if (!_carveCycleActive || _carveCycleDuration <= 0f)
+            return;
+
+        _carveProgress = Mathf.Clamp01(_carveProgress + (deltaTime / _carveCycleDuration));
     }
 
     public void SetPickaxeTier(PickaxeTier tier)

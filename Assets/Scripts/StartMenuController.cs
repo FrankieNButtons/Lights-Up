@@ -39,6 +39,7 @@ public class StartMenuController : MonoBehaviour
 
     private GameObject _settingsControlsRoot;
     private Slider _settingsVolumeSlider;
+    private Slider _settingsSensitivitySlider;
     private Toggle _settingsBodyToggle;
     private Toggle _settingsFlickerToggle;
     private Button _settingsResetButton;
@@ -550,7 +551,7 @@ public class StartMenuController : MonoBehaviour
         rootRect.anchorMax = new Vector2(0.5f, 0.5f);
         rootRect.pivot = new Vector2(0.5f, 0.5f);
         rootRect.anchoredPosition = new Vector2(0f, -40f);
-        rootRect.sizeDelta = new Vector2(520f, 240f);
+        rootRect.sizeDelta = new Vector2(520f, 300f);
 
         TMP_FontAsset menuFont = ResolveMenuFont();
 
@@ -565,11 +566,25 @@ public class StartMenuController : MonoBehaviour
         _settingsVolumeSlider = CreateMenuSlider(_settingsControlsRoot.transform, "VolumeSlider", new Vector2(20f, -50f), new Vector2(360f, 18f));
         _settingsVolumeSlider.onValueChanged.AddListener(OnMasterVolumeChanged);
 
-        var bodyToggle = CreateMenuToggle(_settingsControlsRoot.transform, "BodyToggle", "Body Visible", new Vector2(20f, -100f), menuFont);
+        var sensitivityLabel = CreateMenuText(_settingsControlsRoot.transform, "SensitivityLabel", "View Sensitivity", 22, TextAlignmentOptions.TopLeft, menuFont);
+        var sensitivityLabelRect = sensitivityLabel.rectTransform;
+        sensitivityLabelRect.anchorMin = new Vector2(0f, 1f);
+        sensitivityLabelRect.anchorMax = new Vector2(1f, 1f);
+        sensitivityLabelRect.pivot = new Vector2(0f, 1f);
+        sensitivityLabelRect.anchoredPosition = new Vector2(20f, -90f);
+        sensitivityLabelRect.sizeDelta = new Vector2(-40f, 28f);
+
+        _settingsSensitivitySlider = CreateMenuSlider(_settingsControlsRoot.transform, "SensitivitySlider", new Vector2(20f, -130f), new Vector2(360f, 18f));
+        _settingsSensitivitySlider.minValue = GameSettings.MouseSensitivityMin;
+        _settingsSensitivitySlider.maxValue = GameSettings.MouseSensitivityMax;
+        _settingsSensitivitySlider.wholeNumbers = false;
+        _settingsSensitivitySlider.onValueChanged.AddListener(OnSensitivityChanged);
+
+        var bodyToggle = CreateMenuToggle(_settingsControlsRoot.transform, "BodyToggle", "Body Visible", new Vector2(20f, -170f), menuFont);
         _settingsBodyToggle = bodyToggle;
         _settingsBodyToggle.onValueChanged.AddListener(OnBodyVisibilityChanged);
 
-        var flickerToggle = CreateMenuToggle(_settingsControlsRoot.transform, "FlickerToggle", "Torch Flicker", new Vector2(20f, -140f), menuFont);
+        var flickerToggle = CreateMenuToggle(_settingsControlsRoot.transform, "FlickerToggle", "Torch Flicker", new Vector2(20f, -210f), menuFont);
         _settingsFlickerToggle = flickerToggle;
         _settingsFlickerToggle.onValueChanged.AddListener(OnFlickerChanged);
 
@@ -586,6 +601,8 @@ public class StartMenuController : MonoBehaviour
 
         if (_settingsVolumeSlider != null)
             _settingsVolumeSlider.SetValueWithoutNotify(GameSettings.MasterVolume);
+        if (_settingsSensitivitySlider != null)
+            _settingsSensitivitySlider.SetValueWithoutNotify(GameSettings.MouseSensitivity);
         if (_settingsBodyToggle != null)
             _settingsBodyToggle.SetIsOnWithoutNotify(GameSettings.BodyVisible);
         if (_settingsFlickerToggle != null)
@@ -601,6 +618,11 @@ public class StartMenuController : MonoBehaviour
     {
         GameSettings.SetBodyVisible(visible);
         ApplyBodyVisibility(visible);
+    }
+
+    private void OnSensitivityChanged(float value)
+    {
+        GameSettings.SetMouseSensitivity(value);
     }
 
     private void OnFlickerChanged(bool enabled)

@@ -136,6 +136,7 @@ public class RoundManager : MonoBehaviour
     private TextMeshProUGUI _enduranceText;
     private Image _lightFill;
     private TextMeshProUGUI _lightText;
+    private Image _aimPointImage;
     // private TextMeshProUGUI _torchText;
     // private GameObject _upgradeTorchRoot;
     // private TextMeshProUGUI _upgradeTorchText;
@@ -1028,6 +1029,7 @@ public class RoundManager : MonoBehaviour
         // Create bars using the corrected method
         CreateStatusBar(_statusRoot, "EnduranceBar", new Vector2(0f, 0f), enduranceSprite, new Color(0.12f, 0.5f, 0.95f, 0.9f), out _enduranceFill, out _enduranceText);
         CreateStatusBar(_statusRoot, "LightBar", new Vector2(0f, 32f), lightSprite, new Color(0.95f, 0.75f, 0.12f, 0.9f), out _lightFill, out _lightText);
+        EnsureAimPointUI();
 
         // #if false // Torch counter moved to PlaceTorch.
         // var torchGo = new GameObject("TorchCounter");
@@ -1153,6 +1155,37 @@ public class RoundManager : MonoBehaviour
             return assigned;
 
         return Resources.Load<Sprite>(resourceName);
+    }
+
+    private void EnsureAimPointUI()
+    {
+        if (_aimPointImage != null || playingCanvas == null)
+            return;
+
+        var existing = playingCanvas.transform.Find("AimPoint");
+        if (existing != null)
+        {
+            _aimPointImage = existing.GetComponent<Image>();
+            if (_aimPointImage == null)
+                _aimPointImage = existing.gameObject.AddComponent<Image>();
+        }
+        else
+        {
+            var aimGo = new GameObject("AimPoint");
+            aimGo.transform.SetParent(playingCanvas.transform, false);
+            var rect = aimGo.AddComponent<RectTransform>();
+            rect.anchorMin = new Vector2(0.5f, 0.5f);
+            rect.anchorMax = new Vector2(0.5f, 0.5f);
+            rect.pivot = new Vector2(0.5f, 0.5f);
+            rect.anchoredPosition = Vector2.zero;
+            rect.sizeDelta = new Vector2(8f, 8f);
+
+            _aimPointImage = aimGo.AddComponent<Image>();
+        }
+
+        _aimPointImage.sprite = GetWhiteSprite();
+        _aimPointImage.color = new Color(1f, 1f, 1f, 0.85f);
+        _aimPointImage.raycastTarget = false;
     }
 
     private void UpdateStatusUI()

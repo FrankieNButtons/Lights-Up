@@ -19,6 +19,7 @@ public class PauseMenuController : MonoBehaviour
     private Button _warningCancelButton;
     private Button _warningConfirmButton;
     private Slider _volumeSlider;
+    private Slider _sensitivitySlider;
     private bool _settingsUiReady;
     private Image _pauseBackground;
 
@@ -29,12 +30,21 @@ public class PauseMenuController : MonoBehaviour
 
     void Update()
     {
+        if (_paused && IsSummaryVisible())
+            SetPaused(false);
+
         if (Input.GetKeyDown(KeyCode.Escape))
+        {
+            if (IsSummaryVisible())
+                return;
             TogglePause();
+        }
     }
 
     public void TogglePause()
     {
+        if (IsSummaryVisible())
+            return;
         SetPaused(!_paused);
     }
 
@@ -45,6 +55,8 @@ public class PauseMenuController : MonoBehaviour
 
     public void OnSettings()
     {
+        if (IsSummaryVisible())
+            return;
         if (settingsPanel != null)
         {
             bool isActive = !settingsPanel.activeSelf;
@@ -97,6 +109,8 @@ public class PauseMenuController : MonoBehaviour
 
     private void SetPaused(bool paused)
     {
+        if (paused && IsSummaryVisible())
+            return;
         _paused = paused;
         if (pauseRoot != null)
             pauseRoot.SetActive(paused);
@@ -125,6 +139,11 @@ public class PauseMenuController : MonoBehaviour
             SetPauseMenuButtonsVisible(settingsPanel == null || !settingsPanel.activeSelf);
         else
             SetPauseMenuButtonsVisible(true);
+    }
+
+    private bool IsSummaryVisible()
+    {
+        return RoundManager.Instance != null && RoundManager.Instance.SummaryVisible;
     }
 
     private void SetPauseMenuButtonsVisible(bool visible)
@@ -210,7 +229,7 @@ public class PauseMenuController : MonoBehaviour
         rootRect.anchorMax = new Vector2(0.5f, 0.5f);
         rootRect.pivot = new Vector2(0.5f, 0.5f);
         rootRect.anchoredPosition = new Vector2(0f, -40f);
-        rootRect.sizeDelta = new Vector2(520f, 200f);
+        rootRect.sizeDelta = new Vector2(520f, 260f);
 
         var volumeLabel = CreateMenuText(rootGo.transform, "VolumeLabel", "Master Volume", 22, TextAlignmentOptions.TopLeft);
         var labelRect = volumeLabel.rectTransform;
@@ -223,6 +242,20 @@ public class PauseMenuController : MonoBehaviour
         _volumeSlider = CreateMenuSlider(rootGo.transform, "VolumeSlider", new Vector2(20f, -50f), new Vector2(360f, 18f));
         _volumeSlider.onValueChanged.AddListener(GameSettings.SetMasterVolume);
 
+        var sensitivityLabel = CreateMenuText(rootGo.transform, "SensitivityLabel", "View Sensitivity", 22, TextAlignmentOptions.TopLeft);
+        var sensitivityLabelRect = sensitivityLabel.rectTransform;
+        sensitivityLabelRect.anchorMin = new Vector2(0f, 1f);
+        sensitivityLabelRect.anchorMax = new Vector2(1f, 1f);
+        sensitivityLabelRect.pivot = new Vector2(0f, 1f);
+        sensitivityLabelRect.anchoredPosition = new Vector2(20f, -90f);
+        sensitivityLabelRect.sizeDelta = new Vector2(-40f, 28f);
+
+        _sensitivitySlider = CreateMenuSlider(rootGo.transform, "SensitivitySlider", new Vector2(20f, -130f), new Vector2(360f, 18f));
+        _sensitivitySlider.minValue = GameSettings.MouseSensitivityMin;
+        _sensitivitySlider.maxValue = GameSettings.MouseSensitivityMax;
+        _sensitivitySlider.wholeNumbers = false;
+        _sensitivitySlider.onValueChanged.AddListener(GameSettings.SetMouseSensitivity);
+
         _settingsUiReady = true;
     }
 
@@ -230,6 +263,8 @@ public class PauseMenuController : MonoBehaviour
     {
         if (_volumeSlider != null)
             _volumeSlider.SetValueWithoutNotify(GameSettings.MasterVolume);
+        if (_sensitivitySlider != null)
+            _sensitivitySlider.SetValueWithoutNotify(GameSettings.MouseSensitivity);
     }
 
     private TextMeshProUGUI CreateMenuText(Transform parent, string name, string textValue, int fontSize, TextAlignmentOptions alignment)
